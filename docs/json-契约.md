@@ -51,6 +51,9 @@
 | `ignoreLabels` | 稳定 |
 | `assignee` | 稳定 |
 | `allowAuthors` | 稳定 |
+| `ignoreAuthors` | 稳定 |
+| `ignoreCommenters` | 稳定 |
+| `commentIdentity` | 稳定 |
 | `deferReason` | 稳定 |
 | `lastDeferred` | 实验 |
 | `silentWakes` | 稳定 |

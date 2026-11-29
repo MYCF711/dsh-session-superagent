@@ -280,9 +280,10 @@ function enabledButton(nodes, label) {
 }
 
 function prepareModularQueue(queue, lastIndex) {
-  if (lastIndex > 24 && queue[24] === undefined) queue[24] = 'all'
-  if (lastIndex > 25 && queue[25] === undefined) queue[25] = null
-  for (let index = 26; index < lastIndex; index += 1) {
+  // 主面板现在是 27 个根槽（评论身份三项追加在 tabName 之后），模块化视图的槽从 27 开始。
+  if (lastIndex > 27 && queue[27] === undefined) queue[27] = 'all'
+  if (lastIndex > 28 && queue[28] === undefined) queue[28] = null
+  for (let index = 29; index < lastIndex; index += 1) {
     if (queue[index] === undefined) queue[index] = false
   }
 }

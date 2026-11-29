@@ -854,6 +854,8 @@ window.__ModuleLoader__.load({
     const DOCK_CSS = `
 /* 目标会话选择器进入预览后，控件边界也须达到 3:1；只换官方 token，不提高豁免基线。 */
 .dt-page .dt-select { border-color: var(--dsw-alias-label-tertiary); }
+/* 表单分组标题（如「评论设置」）：只在组的第一项前出现一次，用官方 label-secondary 一档。 */
+.sa-field-group-head { margin: 8px 0 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
 /* HoursField 多段：沿用官方 dt-hours 行与 dt-btn，只补 derived 纵向列表。 */
 .sa-hours-list { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 /* Composer dock 入口：保留 20px derived 几何；交互色与焦点复用官方 dt-btn / ghost 规则。 */
@@ -1320,6 +1322,7 @@ window.__ModuleLoader__.load({
       repo: '', watchKind: 'issue', audit: false, adversarialAudit: false, auditMode: 'subagent',
       intervalSec: '60', labels: '', ignoreLabels: '', assignee: '',
       activeHours: '', goal: '', ackLabel: '', onlyAssigned: false, onlyNewComments: false, allowAuthors: '',
+      ignoreAuthors: '', ignoreCommenters: '', commentIdentity: 'gh',
       observe: false, isolated: false, workdir: '', batchLimit: '', maxWakesPerHour: '',
       sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '',
       priorityReopened: true, priorityComments: true, priorityLabels: true,
@@ -1355,6 +1358,10 @@ window.__ModuleLoader__.load({
       onlyAssigned: !!(watcher.filters && watcher.filters.onlyAssigned),
       onlyNewComments: !!(watcher.filters && watcher.filters.onlyNewComments),
       allowAuthors: (watcher.filters && Array.isArray(watcher.filters.allowAuthors) ? watcher.filters.allowAuthors : []).join(', '),
+      ignoreAuthors: (watcher.filters && Array.isArray(watcher.filters.ignoreAuthors) ? watcher.filters.ignoreAuthors : []).join(', '),
+      ignoreCommenters: (watcher.filters && Array.isArray(watcher.filters.ignoreCommenters) ? watcher.filters.ignoreCommenters : []).join(', '),
+      // 评论身份：'gh' = 沿用 gh 登录态（默认）；'app' = 设置→凭证里的 GitHub App。
+      commentIdentity: watcher.filters && watcher.filters.commentIdentity === 'app' ? 'app' : 'gh',
       observe: !!watcher.observe,
       isolated: !!watcher.isolated,
       workdir: watcher.workdir || '',
@@ -1391,7 +1398,14 @@ window.__ModuleLoader__.load({
       { key: 'intervalSec', label: '间隔（秒）', kind: 'number', min: 30, max: 3600, required: true, hint: '多长时间检查一次这个仓库，最小 30 秒' },
       { key: 'labels', label: '只处理这些标签', kind: 'text', placeholder: '逗号分隔，留空 = 全部' },
       { key: 'ignoreLabels', label: '排除这些标签', kind: 'text', placeholder: '逗号分隔，留空 = 不排除', hint: '命中任意一个就跳过，优先级高于上面的白名单' },
-      { key: 'allowAuthors', label: '只理这些人提的', kind: 'text', placeholder: AUTHOR_LIST_PLACEHOLDER, hint: '不在名单里的人提的 issue/PR 不会叫醒你（Gitee 也可以填）' },
+      { key: 'allowAuthors', label: '只理这些人提的', kind: 'text', group: '评论设置', placeholder: AUTHOR_LIST_PLACEHOLDER, hint: '不在名单里的人提的 issue/PR 不会叫醒你（Gitee 也可以填）' },
+      // 两个排除名单必须紧跟白名单：三类名单是一组语义，拆开摆最容易填错。
+      { key: 'ignoreAuthors', label: '排除这些人提的', kind: 'text', placeholder: 'GitHub 登录名，逗号分隔，留空 = 不排除', hint: '按 Issue/PR 创建者排除（大小写不敏感，可带 @）；和上面的白名单同时填时以白名单为准' },
+      { key: 'ignoreCommenters', label: '排除这些人的评论', kind: 'text', placeholder: '评论作者登录名，逗号分隔，留空 = 不排除', hint: '只在「只看新评论」判定时生效：这些人的评论不叫醒你；不影响创建者，也不影响改标签等非评论更新' },
+      { key: 'commentIdentity', label: '评论身份', kind: 'select', placeholder: '', options: [
+        { value: 'gh', label: 'gh 账号（默认）' },
+        { value: 'app', label: 'GitHub App 安装身份' },
+      ], hint: 'watch_ack 回写 GitHub Issue 评论时用谁的身份；打标签仍用 gh。仅 GitHub 守可设。' },
       { key: 'activeHours', label: '活跃时段', kind: 'hours', hint: '可添加多段；只在任一时段内唤醒，窗口外只攒条目，不打扰' },
       { key: 'goal', label: '目标/规则', kind: 'text', placeholder: '可选，会附在唤醒消息里' },
       { key: 'ackLabel', label: '已处理标签', kind: 'text', placeholder: '主理鱼:已处理', hint: 'watch_ack 会把同名标签打到 issue/PR 上；改名字等于换一套已处理标记' },
@@ -1413,22 +1427,26 @@ window.__ModuleLoader__.load({
 
     /** superagent Field 的 DOM：label 与 InfoTip 是兄弟节点，控件拿同一个唯一 id。 */
     let watcherFieldSerial = 0
-    function Field({ id, label, hint, note, children }) {
+    function Field({ id, label, hint, note, error, children }) {
       const generated = useRef(null)
       if (!generated.current) {
         watcherFieldSerial += 1
         generated.current = id || ('dt-watcher-field-' + watcherFieldSerial)
       }
       const fieldId = id || generated.current
+      const errorId = fieldId + '-error'
       const child = Array.isArray(children) ? children[0] : children
       const control = child && typeof child === 'object'
-        ? { ...child, props: { ...(child.props || {}), id: (child.props && child.props.id) || fieldId } }
+        ? { ...child, props: { ...(child.props || {}), id: (child.props && child.props.id) || fieldId,
+            ...(error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {}) } }
         : child
       return h('div', { className: 'dt-field' },
         h('span', { className: 'dt-field-head' },
           h('label', { htmlFor: fieldId }, label),
           hint ? h(InfoTip, { text: hint }) : null),
         control,
+        // 缺项错误必须是**文字 + 语义**（role=alert），不能只靠红色：色弱/读屏用户要能听到。
+        error ? h('p', { className: 'dt-error', role: 'alert', id: errorId }, error) : null,
         note ? h('small', null, note) : null)
     }
 
@@ -1561,7 +1579,10 @@ window.__ModuleLoader__.load({
     }
 
     function WatcherForm({ mode = 'edit', idPrefix = 'watcher', value, snapshot, defaults = {}, disabled = false,
-      onChange, onSave, onDiscard, submitLabel = '保存', sessionId, targetControl = null }) {
+      onChange, onSave, onDiscard, submitLabel = '保存', sessionId, targetControl = null,
+      // provider：这个守盯的是 GitHub 还是 Gitee（Gitee 不显示 App 评论身份）。
+      // appStatus：「设置 → 凭证」里的 App 配置状态（只含 configured/missing，不含秘密）。
+      provider = 'github', appStatus = null }) {
       const [advancedOpen, setAdvancedOpen] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
@@ -1620,10 +1641,24 @@ window.__ModuleLoader__.load({
         onDiscard(opening)
         restoreSaveBarFocus({ ...focus, opener: null })
       }
+      // 评论身份仅 GitHub 守可设：Gitee 没有 App 安装身份，PR 守不走 watch_ack。
+      const identityAvailable = provider === 'github' && values.watchKind !== 'pr'
+      const appStatusValue = appStatus && typeof appStatus === 'object' ? appStatus : null
       const renderField = (spec) => {
         if (spec.modes && !spec.modes.includes(mode)) return null
+        if (spec.key === 'commentIdentity' && !identityAvailable) return null
         if (spec.when && !spec.when(values)) return null
         const id = idPrefix + '-' + spec.key
+        // 选了 App 却还没配好：错误必须在选择框下方说清缺哪一项，并指到「设置 → 凭证」。
+        // 只在选了 App 时出现 —— 默认 gh 用户不该看到一条与自己无关的红字。
+        const identityError = (() => {
+          if (spec.key !== 'commentIdentity' || values.commentIdentity !== 'app') return null
+          if (appStatusValue && appStatusValue.configured === true) return null
+          const missing = appStatusValue && Array.isArray(appStatusValue.missing) && appStatusValue.missing.length > 0
+            ? appStatusValue.missing.join(' / ')
+            : 'App ID / Installation ID / 私钥文件路径'
+          return 'GitHub App 还没配置好：缺 ' + missing + '。去「设置 → 凭证」补齐后再选这里，否则 ack 回写评论会失败。'
+        })()
         // 统一算一次：busy/disabled 是整表语义，disabledWhen 是字段自己的规则，两者取或。
         // 以前三处各写一遍 `busy || disabled` —— 加第四种控件时漏一处就静默可点。
         const specDisabled = busy || disabled || (typeof spec.disabledWhen === 'function' ? !!spec.disabledWhen(values) : false)
@@ -1634,6 +1669,15 @@ window.__ModuleLoader__.load({
         if (spec.kind === 'priority') {
           return h(WatcherPriority, { key: spec.key, value: values, disabled: specDisabled, idPrefix,
             onChange: change })
+        }
+        if (spec.kind === 'select') {
+          return h(Field, { key: spec.key, id, label: spec.label, hint: spec.hint, note: spec.note, error: identityError },
+            h('select', {
+              id, className: 'dt-select', value: values[spec.key], disabled: specDisabled,
+              'aria-label': spec.label,
+              ...(identityError ? { 'aria-invalid': true, 'aria-describedby': id + '-error' } : {}),
+              onChange: (event) => change(spec.key, event.target.value),
+            }, spec.options.map((option) => h('option', { key: option.value, value: option.value }, option.label))))
         }
         if (spec.kind === 'segmented') {
           return h(Field, { key: spec.key, id, label: spec.label, hint: spec.hint, note: spec.note },
@@ -1658,10 +1702,26 @@ window.__ModuleLoader__.load({
             disabled: specDisabled,
             onChange: (event) => change(spec.key, event.target.value),
           })
-        return h(Field, { key: spec.key, id, label: spec.label, hint: spec.hint, note: spec.note }, control)
+        return h(Field, { key: spec.key, id, label: spec.label, hint: spec.hint, note: spec.note, error: identityError }, control)
       }
-      const basic = WATCHER_FIELD_SCHEMA.filter((spec) => !spec.advanced).map(renderField)
-      const advanced = WATCHER_FIELD_SCHEMA.filter((spec) => spec.advanced).map(renderField)
+      // 分组标题（「评论设置」）：只在组的第一项前面出现一次；不新增组件，也不改控件树。
+      const renderGrouped = (specs) => {
+        const out = []
+        let group = null
+        for (const spec of specs) {
+          const rendered = renderField(spec)
+          if (rendered === null || rendered === undefined) continue
+          if (spec.group && spec.group !== group) {
+            out.push(h('p', { key: 'group-' + spec.group, className: 'sa-field-group-head' }, spec.group))
+            group = spec.group
+          }
+          if (!spec.group) group = null
+          out.push(rendered)
+        }
+        return out
+      }
+      const basic = renderGrouped(WATCHER_FIELD_SCHEMA.filter((spec) => !spec.advanced))
+      const advanced = renderGrouped(WATCHER_FIELD_SCHEMA.filter((spec) => spec.advanced))
       const collapsedAdvanced = h('span', { className: 'dt-row-meta' },
         // 标题也要按类型分流：PR 守没有隔离配置，标题再写「隔离保留策略」就是误导
         // （2026-11-13 真实 Chromium 复验 B7 最后一处）。
@@ -2412,6 +2472,10 @@ window.__ModuleLoader__.load({
       if (f.onlyNewComments) parts.push('只看新评论')
       // 设了作者白名单就要能自查；只在编辑器里出现，列表上看不出「到底生效的是谁」。
       if (f.allowAuthors && f.allowAuthors.length) parts.push('作者: ' + f.allowAuthors.join(','))
+      // 排除名单与评论身份同理：设了就要在列表上看得见，否则「为什么这条没叫我」只能在编辑器里猜。
+      if (f.ignoreAuthors && f.ignoreAuthors.length) parts.push('排除作者: ' + f.ignoreAuthors.join(','))
+      if (f.ignoreCommenters && f.ignoreCommenters.length) parts.push('排除评论者: ' + f.ignoreCommenters.join(','))
+      if (f.commentIdentity === 'app') parts.push('评论身份: App')
       return parts.join(' · ')
     }
 
@@ -3866,6 +3930,11 @@ window.__ModuleLoader__.load({
       // 设置→来源里的页签名称草稿。只能在 hook 队列**末尾**追加：前面的下标是测试桩的
       // 位置化契约（deskQueue / 预览 deskHooks 必须同步追加一位）。
       const [tabNameDraft, setTabNameDraft] = useState(() => tabNameLabel())
+      // GitHub App 评论身份（设置 → 凭证）。三个输入框只能在 hook 队列**末尾**追加：
+      // 前面的下标是测试桩的位置化契约（deskQueue / 预览 deskHooks 必须同步追加三位）。
+      const [appId, setAppId] = useState('')
+      const [appInstallId, setAppInstallId] = useState('')
+      const [appKeyPath, setAppKeyPath] = useState('')
       // 别处改了名字（另一个页面 / 晚到的 brandName）时同步草稿：**干净草稿**跟着新生效的名字走，
       // 用户正在编辑的**脏草稿**不动 —— 否则外部刚设的名字会被下一次「保存」用旧草稿覆盖回去（终审 M1）。
       // 只按「变化前的 label」判断脏净，不新增状态槽，也不碰 hook 队列位置。
@@ -4027,6 +4096,9 @@ window.__ModuleLoader__.load({
           onlyAssigned: !!(watcher.filters && watcher.filters.onlyAssigned),
           onlyNewComments: !!(watcher.filters && watcher.filters.onlyNewComments),
           allowAuthors: (watcher.filters && watcher.filters.allowAuthors ? watcher.filters.allowAuthors : []).join(', '),
+          ignoreAuthors: (watcher.filters && Array.isArray(watcher.filters.ignoreAuthors) ? watcher.filters.ignoreAuthors : []).join(', '),
+          ignoreCommenters: (watcher.filters && Array.isArray(watcher.filters.ignoreCommenters) ? watcher.filters.ignoreCommenters : []).join(', '),
+          commentIdentity: watcher.filters && watcher.filters.commentIdentity === 'app' ? 'app' : 'gh',
           observe: !!watcher.observe,
           isolated: !!watcher.isolated,
           workdir: watcher.workdir || '',
@@ -4149,6 +4221,10 @@ window.__ModuleLoader__.load({
                 onlyNewComments: !!draft.onlyNewComments,
                 assignee: String(draft.assignee ?? '').trim().replace(/^@/, '') || null,
                 allowAuthors: String(draft.allowAuthors ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                ignoreAuthors: String(draft.ignoreAuthors ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                ignoreCommenters: String(draft.ignoreCommenters ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                // 身份选择随 filters 一起存：服务端是唯一校验点；Gitee 守不显示这个控件，也不该提交它。
+                commentIdentity: draft.commentIdentity === 'app' ? 'app' : 'gh',
               },
               activeHours: draft.activeHours || '',
               goal: draft.goal || '',
@@ -4177,6 +4253,9 @@ window.__ModuleLoader__.load({
               onlyNewComments: "filters",
               assignee: "filters",
               allowAuthors: "filters",
+              ignoreAuthors: "filters",
+              ignoreCommenters: "filters",
+              commentIdentity: "filters",
               priorityReopened: "priority",
               priorityComments: "priority",
               priorityLabels: "priority",
@@ -4240,7 +4319,9 @@ window.__ModuleLoader__.load({
             // 新建也必须只提交实际输入过的配置；服务端负责未提供项的默认值。
             if (valueDirty('intervalSec')) payload.intervalSec = numberOrUndefined(value.intervalSec) ?? 60
             if (valueDirty('goal')) payload.goal = value.goal || ''
-            if (['labels', 'ignoreLabels', 'onlyAssigned', 'onlyNewComments', 'assignee', 'allowAuthors'].some(valueDirty)) {
+            const giteeWatcher = /^gitee:/i.test(String(value.repo || '').trim()) || /gitee\.com/i.test(String(value.repo || ''))
+            if (['labels', 'ignoreLabels', 'onlyAssigned', 'onlyNewComments', 'assignee', 'allowAuthors',
+              'ignoreAuthors', 'ignoreCommenters', ...(giteeWatcher ? [] : ['commentIdentity'])].some(valueDirty)) {
               payload.filters = {
                 labels: String(value.labels ?? '').split(',').map((v) => v.trim()).filter(Boolean),
                 ignoreLabels: String(value.ignoreLabels ?? '').split(',').map((v) => v.trim()).filter(Boolean),
@@ -4248,6 +4329,10 @@ window.__ModuleLoader__.load({
                 onlyNewComments: !!value.onlyNewComments,
                 assignee: String(value.assignee ?? '').trim().replace(/^@/, '') || null,
                 allowAuthors: String(value.allowAuthors ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                ignoreAuthors: String(value.ignoreAuthors ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                ignoreCommenters: String(value.ignoreCommenters ?? '').split(',').map((v) => v.trim().replace(/^@/, '')).filter(Boolean),
+                // 没显式选过的守保持默认 gh（服务端把 '' / 'gh' 都归一成默认身份）。
+                ...(giteeWatcher ? {} : { commentIdentity: value.commentIdentity === 'app' ? 'app' : 'gh' }),
               }
             }
             if (valueDirty('activeHours')) payload.activeHours = value.activeHours || ''
@@ -4271,7 +4356,7 @@ window.__ModuleLoader__.load({
           })()),
         })
         // 只重置既定仓库相关字段；限额、隔离策略和时段保留，连续添加不用重填。
-        const nextForm = { ...form, repo: '', goal: '', labels: '', onlyAssigned: false, onlyNewComments: false, allowAuthors: '' }
+        const nextForm = { ...form, repo: '', goal: '', labels: '', onlyAssigned: false, onlyNewComments: false, allowAuthors: '', ignoreAuthors: '', ignoreCommenters: '', commentIdentity: 'gh' }
         setForm(nextForm)
         // 这些保留下来的值已经由本次 /watch 保存，成为下一次新增的全新基线。
         createSnapshotRef.current = { ...CREATE_WATCHER_VALUES, ...nextForm }
@@ -4282,7 +4367,7 @@ window.__ModuleLoader__.load({
         return warnings
       }, null, { rethrow: true })
 
-      const credentialsDirty = Boolean(token.trim() || giteeToken.trim() || ghDir.trim())
+      const credentialsDirty = Boolean(token.trim() || giteeToken.trim() || ghDir.trim() || appId.trim() || appInstallId.trim() || appKeyPath.trim())
       const saveCredentials = () => {
         // 空草稿没有可保存的改动；即使绕过 disabled 直接调用，也不能发 {} 后假报成功。
         if (!credentialsDirty) return Promise.resolve(false)
@@ -4298,6 +4383,10 @@ window.__ModuleLoader__.load({
           // 已绑定的 gh 账号目录被静默解绑（评论改回宿主账号）。
           // 现在只有**填了东西**才发；要解绑请用旁边的「清除」按钮（它显式发空串）。
           if (ghDir.trim()) payload.ghConfigDir = ghDir.trim()
+          // App 三项同理：只发**这次填了东西**的，绝不能拿空串把已有配置清掉。
+          if (appId.trim()) payload.githubAppId = appId.trim()
+          if (appInstallId.trim()) payload.githubAppInstallationId = appInstallId.trim()
+          if (appKeyPath.trim()) payload.githubAppPrivateKeyPath = appKeyPath.trim()
           await call('/credentials', { method: 'POST', body: JSON.stringify(payload) })
         }, '凭证已保存', {
           requireReload: true,
@@ -4307,6 +4396,9 @@ window.__ModuleLoader__.load({
             setToken('')
             setGhDir('')
             setGiteeToken('')
+            setAppId('')
+            setAppInstallId('')
+            setAppKeyPath('')
           },
         })
       }
@@ -4315,6 +4407,14 @@ window.__ModuleLoader__.load({
       const clearGhDir = () => run(async () => {
         await call('/credentials', { method: 'POST', body: JSON.stringify({ ghConfigDir: '' }) })
       }, '已解绑 gh 账号目录（评论改回宿主账号）')
+
+      /** 清空 GitHub App 配置：评论身份会退回 gh；已选 App 的守下次 ack 会明确报错，不会偷偷改用个人身份。 */
+      const clearGithubApp = () => run(async () => {
+        await call('/credentials', {
+          method: 'POST',
+          body: JSON.stringify({ githubAppId: '', githubAppInstallationId: '', githubAppPrivateKeyPath: '' }),
+        })
+      }, '已清空 GitHub App 配置（选过 App 的守需要改回 gh 才能继续回写评论）')
 
       const saveGoal = () => {
         // 与按钮/文本域的 disabled 同一道防线：没有会话归属时不能提交或假报成功。
@@ -4481,6 +4581,8 @@ window.__ModuleLoader__.load({
           ? h(WatcherForm, {
             mode: 'edit', idPrefix: 'watcher-edit-' + encodeURIComponent(key),
             value: editorValue, snapshot: opening, defaults: DEFAULTS, sessionId,
+            provider: watcher.provider === 'gitee' ? 'gitee' : 'github',
+            appStatus: credentials.githubApp,
             submitLabel: '保存',
             onChange: (name, next) => setField({ ...draft, [name]: next }),
             onSave: () => saveEdit(watcher),
@@ -4975,6 +5077,9 @@ window.__ModuleLoader__.load({
         h(WatcherForm, {
           mode: 'create', idPrefix: 'watcher-new', value: { ...CREATE_WATCHER_VALUES, ...form },
           snapshot: createSnapshotRef.current, defaults: DEFAULTS, disabled: !createSessionReady, sessionId: createSessionId,
+          // 新建时仓库还能改：Gitee 前缀决定要不要显示「评论身份」。
+          provider: /^gitee:/i.test(String(form.repo || '').trim()) || /gitee\.com/i.test(String(form.repo || '')) ? 'gitee' : 'github',
+          appStatus: credentials.githubApp,
           submitLabel: scope === 'global'
             ? (createSessionReady ? '添加到所选会话' : '选择目标会话')
             : (sessionId ? '添加到当前会话' : '先打开一个会话'),
@@ -5070,16 +5175,41 @@ window.__ModuleLoader__.load({
         h(Section, { key: 'creds', title: '凭证' },
           h(KeyValues, { rows: [['GitHub token', credentials.token === 'none' ? '未配置（回退到已登录的 gh CLI）' : '已配置'], ['SSH 私钥', credentials.sshKeyPath === 'none' ? '未配置（当前版本不使用）' : '已配置'],
             ['gh 账号', credentials.ghConfigDir === 'configured' ? '已绑定独立配置目录（评论挂智能体账号）' : '宿主当前登录的账号'],
-            ['Gitee 令牌', credentials.giteeToken === 'configured' ? '已配置' : '未配置（公开仓库也能读，私有仓库需要）']] }),
+            ['Gitee 令牌', credentials.giteeToken === 'configured' ? '已配置' : '未配置（公开仓库也能读，私有仓库需要）'],
+            // App 配置：只显示「配到哪一步」。私钥路径、内容、安装令牌都不回显。
+            ['GitHub App', (() => {
+              const app = credentials.githubApp || null
+              if (!app || !app.configured) {
+                const missing = app && Array.isArray(app.missing) && app.missing.length > 0 ? app.missing.join(' / ') : null
+                return missing ? '未完成 —— 缺 ' + missing : '未配置（评论身份默认用 gh 账号）'
+              }
+              return '已配置（watch_ack 时可选 App 安装身份回写评论）'
+            })()]] }),
           field('Token', h(Input, { type: 'password', value: token, placeholder: 'ghp_… / github_pat_…（留空不改）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setToken(e.target.value) } })),
           field('Gitee 令牌', h(Input, { type: 'password', value: giteeToken, placeholder: '私人令牌（留空不改）；只盯 GitHub 可以不管' , onChange: (e) => { credentialsDraftVersionRef.current += 1; setGiteeToken(e.target.value) } })),
           field('gh 账号目录', h(Input, { value: ghDir, placeholder: '绝对路径（留空 = 用宿主账号）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setGhDir(e.target.value) } })),
+          // ── GitHub App（只用于 watch_ack 的 Issue 评论身份）──
+          // 私钥只填**服务端路径**：浏览器不读、不上传、不回显私钥内容（spec 硬约束）。
+          field('App ID', h(Input, { value: appId, inputMode: 'numeric', placeholder: 'GitHub App 设置页的 App ID（纯数字，留空不改）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setAppId(e.target.value) } }),
+            'GitHub App 的公开编号；不是 personal token。'),
+          field('Installation ID', h(Input, { value: appInstallId, inputMode: 'numeric', placeholder: '安装页 URL 末段的数字（留空不改）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setAppInstallId(e.target.value) } }),
+            '在仓库的 Settings → GitHub Apps 里点进本 App 的安装，地址栏 /installations/<这串数字>。'),
+          field('私钥文件路径', h(Input, { value: appKeyPath, placeholder: '服务端绝对路径，如 /srv/keys/app.pem（留空不改）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setAppKeyPath(e.target.value) } }),
+            '只填路径：私钥内容不会上传、不会回显，也不进日志。'),
+          (credentials.githubApp && !credentials.githubApp.configured && Array.isArray(credentials.githubApp.missing) && credentials.githubApp.missing.length > 0)
+            ? h('p', { className: 'dt-error', role: 'alert' }, 'GitHub App 还缺 ' + credentials.githubApp.missing.join(' / ') + '：补齐三项之后，守里的「评论身份」才能选 App。')
+            : null,
           // 解绑要**显式**：以前只改 token 时会顺带把已绑定的目录清掉，客户不知道评论为什么换回了宿主账号。
-          credentials.ghConfigDir === 'configured'
-            ? h('div', { className: 'dt-actions' }, h(Btn, { variant: 'ghost', size: 'sm', onClick: clearGhDir }, '解绑 gh 账号目录'))
+          (credentials.ghConfigDir === 'configured' || (credentials.githubApp && (credentials.githubApp.appId === 'configured' || credentials.githubApp.installationId === 'configured' || credentials.githubApp.privateKeyPath === 'configured')))
+            ? h('div', { className: 'dt-actions' },
+              credentials.ghConfigDir === 'configured' ? h(Btn, { variant: 'ghost', size: 'sm', onClick: clearGhDir }, '解绑 gh 账号目录') : null,
+              credentials.githubApp && credentials.githubApp.appId === 'configured'
+                ? h(Btn, { variant: 'ghost', size: 'sm', onClick: clearGithubApp }, '清除 GitHub App 配置')
+                : null)
             : null,
           h('div', { className: 'dt-actions' }, h(Btn, { variant: 'primary', onClick: saveCredentials, disabled: !credentialsDirty }, '保存凭证')),
-          h(Hint, null, '不填也能用：插件直接复用已登录的 gh CLI。填了 gh 账号目录，插件就用那个目录里的账号发言（git push 仍用会话自己的身份，唤醒消息里会提醒会话）。')),
+          h(Hint, null, '不填也能用：插件直接复用已登录的 gh CLI。填了 gh 账号目录，插件就用那个目录里的账号发言（git push 仍用会话自己的身份，唤醒消息里会提醒会话）。'),
+          h(Hint, null, 'GitHub App 只用于 watch_ack 回写 Issue 评论：评论挂在 App 的 bot 账号名下，打标签仍用 gh。App 只需要 Issues 读写；失败会明确报错，不会退回个人账号。')),
         h(GateSettings, { key: 'gate', repo: gateRepo, notify }),
         h(Section, { key: 'update', title: '版本与更新' },
           h(KeyValues, { rows: [

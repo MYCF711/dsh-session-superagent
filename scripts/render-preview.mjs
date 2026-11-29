@@ -216,10 +216,23 @@ function render(node) {
   if (props.style) parts.push(attr('style', styleToCss(props.style)))
   // svg 的 width/height/viewBox 必须在白名单里：否则图标拿不到尺寸，量出来的按钮高 28px、内容 89px
   // （T2 出图时发现的工装缺陷 —— 面板没问题，是预览工具把它画坏了）
-  for (const key of ['data-tone', 'data-state', 'data-open', 'data-stage', 'role', 'title', 'aria-label', 'aria-current', 'aria-selected', 'aria-pressed', 'aria-expanded', 'aria-checked', 'aria-modal', 'aria-hidden', 'type', 'placeholder', 'value', 'disabled', 'width', 'height', 'viewBox', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin', 'd', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'points', 'transform', 'xmlns']) {
+  for (const key of ['data-tone', 'data-state', 'data-open', 'data-stage', 'role', 'title', 'aria-label', 'aria-current', 'aria-selected', 'aria-pressed', 'aria-expanded', 'aria-checked', 'aria-modal', 'aria-hidden', 'type', 'placeholder', 'value', 'selected', 'disabled', 'width', 'height', 'viewBox', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin', 'd', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'points', 'transform', 'xmlns']) {
     if (props[key] !== undefined && props[key] !== false) parts.push(attr(key, props[key]))
   }
   if (keyIsVoid(tag)) return '<' + tag + parts.join('') + '>'
+  if (tag === 'select') {
+    // <select> 的 value 是**属性**不是特性：序列化 value="app" 浏览器不认，预览里永远显示第一项。
+    // 照真机语义把选中项标成 selected，评论区「评论身份」截图才不会画成默认 gh。
+    const attrs = parts.filter((part) => !part.startsWith(' value=')).join('')
+    const children = (props.children || []).map((child) => {
+      if (child && typeof child === 'object' && child.type === 'option') {
+        const selected = String(child.props && child.props.value) === String(props.value)
+        return render({ ...child, props: { ...(child.props || {}), selected } })
+      }
+      return render(child)
+    }).join('')
+    return '<select' + attrs + '>' + children + '</select>'
+  }
   if (tag === 'textarea') {
     const attrs = parts.filter((part) => !part.startsWith(' value=')).join('')
     return '<textarea' + attrs + '>' + render(props.value === undefined ? (props.children || []) : props.value) + '</textarea>'
@@ -355,7 +368,30 @@ const editingHooks = (dirty = false, snap = snapshot) => {
 const deskHooks = ({ snap = snapshot, tab = 'overview', notice = null, glossary = false, update = null, settingsSection = 'source', tabName = '主理鱼' } = {}) => [
   snap, tab, notice, blankForm, '', '', false, [], null, {}, '', glossary, update, false, settingsSection, null, null, false, null, '', '', null, null,  // 末尾：ghDir / giteeToken / traceResult / updateResult / tabName
   tabName,
+  // GitHub App 凭据三项（设置→凭证）：hook 队列末尾追加，顺序与 client.js 一致
+  '', '', '',
 ]
+
+// GitHub App 评论身份：凭据半配好（故意缺两项）+ 守里选了 App —— 预览图要能看出「缺项标红」长什么样。
+const appMissingCredentials = {
+  configured: false, appId: 'configured', installationId: 'missing', privateKeyPath: 'missing',
+  missing: ['Installation ID', '私钥文件路径'],
+}
+const appSnapshot = {
+  ...snapshot,
+  body: { ...snapshot.body, credentials: { ...snapshot.body.credentials, githubApp: appMissingCredentials } },
+}
+const appEditingHooks = () => {
+  const hooks = deskHooks({ snap: appSnapshot })
+  hooks[8] = editKey
+  hooks[9] = {
+    ...editDraft,
+    commentIdentity: 'app',
+    ignoreAuthors: 'dependabot',
+    ignoreCommenters: 'ci-bot, release[bot]',
+  }
+  return hooks
+}
 
 const ONLY_NAME = (process.argv.find((a) => a.startsWith('--only=')) || '').slice('--only='.length)
 
@@ -380,6 +416,9 @@ const scenarios = [
   { name: '设置（来源）', hooks: deskHooks({ tab: 'settings', settingsSection: 'source', tabName: '夜猫' }) },
   // 页签名称：改完之后的样子（字段里是自定义名 + 保存成功提示），深浅两套各出一张图
   { name: '设置（凭证）', hooks: deskHooks({ tab: 'settings', settingsSection: 'creds' }) },
+  // 评论设置：两个排除名单 + 评论身份（选了 App 但凭据缺项 -> 选择框下方标红）
+  { name: '评论设置（App 缺项）', hooks: appEditingHooks() },
+  { name: '设置（凭证 App 缺项）', hooks: deskHooks({ tab: 'settings', settingsSection: 'creds', snap: appSnapshot }) },
   { name: '设置（诊断）', hooks: deskHooks({ tab: 'settings', settingsSection: 'diagnose' }) },
   { name: '设置（版本与更新）', hooks: deskHooks({ tab: 'settings', settingsSection: 'update', update: { current: '0.8.45', latest: '0.9.0', hasUpdate: true, command: 'dsh plugin add dsh-session-superagent@0.9.0' } }) },
   { name: '有新版本横幅', hooks: deskHooks({ update: { current: '0.8.45', latest: '0.9.0', hasUpdate: true } }) },
@@ -517,7 +556,8 @@ const html = '<!doctype html><meta charset="utf-8"><title>主理鱼面板预览�
   + '.preview-title{margin:20px 0 8px;font-size:15px;opacity:.7;color:inherit}'
   + (process.argv.includes('--mobile') ? '.preview-frame{width:600px !important}' : '')
   + '.preview-frame{width:900px;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l3);'
-  + 'border-radius:12px;min-height:120px;max-height:820px;overflow:auto;color:var(--dsw-alias-label-primary)}'
+  // --tall：截图时不要 820px 的内部滚动裁剪（表单里新加的「评论设置」在长列表下方，裁掉就看不到）。
+  + 'border-radius:12px;min-height:120px;' + (process.argv.includes('--tall') ? '' : 'max-height:820px;') + 'overflow:auto;color:var(--dsw-alias-label-primary)}'
   + '.dt-page{height:auto!important;max-height:none!important}'
   + '.preview-popover svg{width:20px;height:20px;display:block}'
   + '.preview-popover button{height:20px}'

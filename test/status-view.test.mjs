@@ -15,6 +15,9 @@ const configurableFields = (watcher) => ({
   assignee: watcher.assignee,
   allowAuthors: watcher.allowAuthors,
   onlyNewComments: watcher.onlyNewComments,
+  ignoreAuthors: watcher.ignoreAuthors,
+  ignoreCommenters: watcher.ignoreCommenters,
+  commentIdentity: watcher.commentIdentity,
 })
 
 test('statusView 透传全部可写配置字段及 priority 扩展项', () => {
@@ -35,6 +38,9 @@ test('statusView 透传全部可写配置字段及 priority 扩展项', () => {
       onlyNewComments: true,
       assignee: 'octocat',
       allowAuthors: ['alice', 'bob'],
+      ignoreAuthors: ['dependabot'],
+      ignoreCommenters: ['ci-bot'],
+      commentIdentity: 'app',
     },
   }
 
@@ -52,6 +58,9 @@ test('statusView 透传全部可写配置字段及 priority 扩展项', () => {
     assignee: 'octocat',
     allowAuthors: ['alice', 'bob'],
     onlyNewComments: true,
+    ignoreAuthors: ['dependabot'],
+    ignoreCommenters: ['ci-bot'],
+    commentIdentity: 'app',
   })
 })
 
@@ -71,6 +80,9 @@ test('statusView 缺省配置有明确默认值，priority 形状与 DEFAULT_PRI
     assignee: null,
     allowAuthors: [],
     onlyNewComments: false,
+    ignoreAuthors: [],
+    ignoreCommenters: [],
+    commentIdentity: 'gh',
   })
   assert.deepEqual(watcher.priority, DEFAULT_PRIORITY)
   assert.notStrictEqual(watcher.priority, DEFAULT_PRIORITY, '默认 priority 不能共享可变对象')

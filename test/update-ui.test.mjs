@@ -301,9 +301,9 @@ function isStateUrl(url) {
 }
 
 function hookIndexes(base) {
-  // base 到 settingsSection（index 14）为止；之后依次是 updateResult / tabNameDraft，
-  // 再后面才是 ConfirmButton 自己的 open / busy。
-  return { result: base.length, open: base.length + 2, busy: base.length + 3 }
+  // base 到 settingsSection（index 14）为止；之后依次是 updateResult / tabNameDraft /
+  // GitHub App 三项（appId / appInstallId / appKeyPath），再后面才是 ConfirmButton 的 open / busy。
+  return { result: base.length, open: base.length + 5, busy: base.length + 6 }
 }
 
 test('Btn 官方 variant：primary/ghost/outline/toolbar 全部委托，props 原样保留且 link 不自造映射', () => {
@@ -517,7 +517,7 @@ test('Input 真实调用面：搜索、repo/goal/数字、行内编辑与凭证�
   credsQueue[20] = 'gitee-secret'
   const credsNodes = nodesOf(client, credsQueue)
   const credsInputs = credsNodes.filter((node) => node.type === HOST.Input && node.props['aria-label'] !== '搜索')
-  assert.equal(credsInputs.length, 3, '除顶部搜索外，Token/Gitee/ghDir 三个字段必须全部委托')
+  assert.equal(credsInputs.length, 6, '除顶部搜索外，Token/Gitee/ghDir 与 App 三项都必须全部委托')
   for (const value of ['github-secret', 'gitee-secret']) {
     const password = one(credsInputs.filter((node) => node.props.value === value), '缺密码 Input ' + value)
     assert.equal(password.props.type, 'password')
@@ -1135,7 +1135,7 @@ test('hasUpdate 显示官方 primary 安装按钮；点击只确认，复制命�
   assert.ok(client.stateCalls().some((call) => call.index === hooks.open && call.next === true))
   assert.equal(postsOf(calls).length, 0, '打开确认框不能发 POST')
 
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   const modal = hostModal(opened)
   assert.equal(modal.props.open, true)
   assert.equal(modal.props.title, '安装更新')
@@ -1167,7 +1167,7 @@ test('deferred POST 忙碌时取消/onClose/连点均不关闭或重发；成功
   })
   const base = updateQueue()
   const hooks = hookIndexes(base)
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   const openedModal = hostModal(opened)
   const openedFooter = walk(openedModal.props.footer)
   const confirm = control(openedFooter, '确认安装')
@@ -1184,7 +1184,7 @@ test('deferred POST 忙碌时取消/onClose/连点均不关闭或重发；成功
   assert.ok(client.stateCalls().some((call) => call.index === hooks.busy && call.next === true))
   assert.equal(calls.filter(([url]) => url.endsWith('/update?refresh=1')).length, 0, 'POST 未完成前不能刷新')
 
-  const busyTree = nodesOf(client, [...base, null, null, true, true])
+  const busyTree = nodesOf(client, [...base, null, null, '', '', '', true, true])
   const busyModal = hostModal(busyTree)
   const busyFooter = walk(busyModal.props.footer)
   const cancel = control(busyFooter, '取消')
@@ -1231,7 +1231,7 @@ test('成功回执覆盖真实 GET hasUpdate:true：等待重载且不再提示�
   })
   const base = updateQueue()
   const hooks = hookIndexes(base)
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   client.resetStateCalls()
   assert.equal(await control(walk(hostModal(opened).props.footer), '确认安装').props.onClick(), true)
 
@@ -1331,7 +1331,7 @@ test('更新 POST 首个 fetch reject 只发一次：不 discoverBase，保留 u
   })
   const base = updateQueue()
   const hooks = hookIndexes(base)
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   client.resetStateCalls()
   assert.equal(await control(walk(hostModal(opened).props.footer), '确认安装').props.onClick(), false)
   assert.equal(postsOf(calls).length, 1, 'fetch rejection 不能自动重放更新 POST')
@@ -1349,7 +1349,7 @@ test('更新 POST 首个 fetch reject 只发一次：不 discoverBase，保留 u
   const visibleQueue = updateQueue()
   visibleQueue[2] = { ok: false, text: errorText }
   visibleQueue[7] = { id: 1, text: errorText, tone: 'error' }
-  const visible = nodesOf(client, [...visibleQueue, UNKNOWN_RECEIPT, null, true, false])
+  const visible = nodesOf(client, [...visibleQueue, UNKNOWN_RECEIPT, null, '', '', '', true, false])
   const text = textOf(visible)
   assert.ok(text.includes('0.9.270') && text.includes(UPDATE.command), '结果未知后当前版本或命令回退丢失')
   assert.ok(text.includes(UNKNOWN_HINT), 'Section 必须持久显示重新检查 installed/running 的提示')
@@ -1379,7 +1379,7 @@ test('更新 POST 404 只发一次：即使 discoverBase 可找到新前缀也�
   })
   const base = updateQueue()
   const hooks = hookIndexes(base)
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   client.resetStateCalls()
   assert.equal(await control(walk(hostModal(opened).props.footer), '确认安装').props.onClick(), false)
   assert.equal(postsOf(calls).length, 1, '404 不能经 discoverBase 自动重放更新 POST')
@@ -1442,7 +1442,7 @@ test('deferred POST 失败保留版本/命令与错误，busy 结束后取消和
   })
   const base = updateQueue()
   const hooks = hookIndexes(base)
-  const opened = nodesOf(client, [...base, null, null, true, false])
+  const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
   client.resetStateCalls()
   const pending = control(walk(hostModal(opened).props.footer), '确认安装').props.onClick()
   assert.equal(postsOf(calls).length, 1)
@@ -1464,7 +1464,7 @@ test('deferred POST 失败保留版本/命令与错误，busy 结束后取消和
   const visibleQueue = updateQueue()
   visibleQueue[2] = { ok: false, text: errorText }
   visibleQueue[7] = { id: 1, text: errorText, tone: 'error' }
-  const visible = nodesOf(client, [...visibleQueue, null, null, true, false])
+  const visible = nodesOf(client, [...visibleQueue, null, null, '', '', '', true, false])
   const text = textOf(visible)
   assert.ok(text.includes('0.9.270') && text.includes(UPDATE.command), '失败后当前版本或命令回退丢失')
   assert.ok(text.includes(errorText), 'Section 必须留住错误')
@@ -1502,7 +1502,7 @@ test('老宿主缺 Button/Modal/Toast 时保留完整本地 fallback，确认仍
     assert.equal(closed.filter((node) => node.type === HOST.Button || node.type === HOST.Modal).length, 0)
 
     trigger.props.onClick()
-    const opened = nodesOf(client, [...base, null, null, true, false])
+    const opened = nodesOf(client, [...base, null, null, '', '', '', true, false])
     const modal = localModal(opened)
     assert.equal(modal.props.role, 'dialog')
     assert.ok(textOf(opened).includes('修改安装副本'))

@@ -51,6 +51,11 @@ for (const count of sizes) {
     ...(w.onlyNewComments === true ? {} : { onlyNewComments: undefined }),
     // /state 只在显式 worker 时携带 executionMode；默认 inline 不占每守轮询流量。
     ...(w.executionMode === 'worker' ? {} : { executionMode: undefined }),
+    // 评论设置三项：真实 /state 只在**配了值**时才带（默认「排除名单为空 / 身份 gh」不占流量），
+    // 夹具必须跟着省略，否则量到的是 statusView 的工具投影，不是 /state。
+    ...(w.ignoreAuthors.length > 0 ? {} : { ignoreAuthors: undefined }),
+    ...(w.ignoreCommenters.length > 0 ? {} : { ignoreCommenters: undefined }),
+    ...(w.commentIdentity === 'app' ? {} : { commentIdentity: undefined }),
     // 弹层「最近唤醒的是哪一条」：只有 /state 投影有（statusView 不带给工具），
     // 单条对象；不放进 fixture 就量不出它对请求体积的真实贡献
     // 维护者要求：夹具必须用代码允许的最坏输入 —— 全部守都带条目、标题取上限 60 码点，

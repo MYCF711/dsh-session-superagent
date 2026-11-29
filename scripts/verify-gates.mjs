@@ -120,6 +120,14 @@ const record = (name, detected, detail) => {
   results.push({ name, detected, detail })
   console.log((detected ? 'PASS ' : 'FAIL ') + name + (detail ? '　' + detail : ''))
 }
+// 环境不具备时**明确 SKIP**，不算通过也不算失败：CI/headless 上没有 profile 安装目录，
+// 注入断链 import 时 sync-profile 会在「找不到 profile 安装目录」就退出，红的是环境不是门禁。
+// 以前这类情况被记成 FAIL（「僵尸检查」），于是每次 headless 跑 preflight 都假红一条。
+const skipped = []
+const recordSkip = (name, detail) => {
+  skipped.push({ name, detail })
+  console.log('SKIP ' + name + (detail ? '　' + detail : ''))
+}
 
 // ① README 单测数：把数字改错，preflight 的对应项必须红
 {
@@ -300,7 +308,11 @@ const record = (name, detected, detail) => {
   try {
     writeFileSync(path, original + String.fromCharCode(10) + "import './zz-not-here.js'" + String.fromCharCode(10))
     const res = run(['scripts/sync-profile.mjs', '--check'])
-    record('profile 一致性（注入断链 import）', res.code !== 0 && /断链/.test(res.out))
+    if (/找不到 profile 安装目录/.test(res.out)) {
+      recordSkip('profile 一致性（注入断链 import）', '本机没有 profile 安装目录（CI/headless）：注入无法走到 import 检查')
+    } else {
+      record('profile 一致性（注入断链 import）', res.code !== 0 && /断链/.test(res.out))
+    }
   } finally {
     writeFileSync(path, original)
   }
@@ -444,6 +456,9 @@ if (suspect.length > 0) {
 }
 
 const failed = results.filter((item) => !item.detected)
+if (skipped.length > 0) {
+  console.log('SKIP ' + skipped.length + ' 项注入验证（环境不具备，不算通过）：' + skipped.map((item) => item.name).join('、'))
+}
 console.log('---')
 if (failed.length > 0) {
   console.log('FAIL ' + failed.length + '/' + results.length + ' 项注入没有被检测到 —— 这些是"僵尸检查"')

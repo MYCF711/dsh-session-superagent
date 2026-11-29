@@ -84,6 +84,8 @@ function makeForm({ isolated = false } = {}) {
     watchKind: 'issue', audit: false, adversarialAudit: false, auditMode: 'subagent',
     repo: '', intervalSec: '60', goal: '', labels: '', ignoreLabels: '',
     assignee: '', allowAuthors: '', onlyAssigned: false, onlyNewComments: false, activeHours: '',
+    // 评论设置三项（0.11.x）：生产初值里有，夹具缺了「放弃恢复快照」会假红。
+    ignoreAuthors: '', ignoreCommenters: '', commentIdentity: 'gh',
     isolated, workdir: '', observe: false, batchLimit: '', maxWakesPerHour: '',
     sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '', ackLabel: '',
     priorityReopened: true, priorityComments: true, priorityLabels: true,
