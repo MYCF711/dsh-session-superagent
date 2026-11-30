@@ -2,6 +2,53 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.4] - 2026-12-01
+
+### Fixed
+
+- **issue 守：打了 ack 标签之后的新动态不再被永久静默**。旧实现在轮询第一行就是 `hasAckLabel(...) → continue`，于是「主理鱼:已处理」一旦打上，对方**再留言 / 重新打开 / 改标题**都不会再唤醒 —— 会话回复一次、问题没解决，这条就再也回不来了。现在标签只负责记账（`filteredLog` / `filterCounts` 里仍能看到「已 ack」，可解释性不丢），是否叫醒交给水位房判：本机没有该条水位时只建立基线（保留原来「换机器不重报历史」的意图），已有水位时用 `handled.cursor`（处置当时的指纹）对比，内容再变就仍是新动态（`docs/设计-水位v2与房间划分.md` 公理 1）。标签本身仍被排除在指纹之外，所以 `watch_ack` 自己的写操作不会变成新动态、不会自唤醒。
+- **PR 守：对方推了新 commit（不留言）现在会唤醒**。旧水位只有评论 id，而「改完代码把分支推上来」不产生任何评论 id，于是每一轮都判 unchanged —— 外部贡献者修完问题、维护者叉完分支推回来，会话永远不知道。现在 PR 水位升级为 `p1:<评论 id>:<review id>:<head sha>` 三通道：head sha 变化即新动态。**必须带作者判定**：head 分支在我们自己的 fork 上，我们自己 push 也会改 sha，只看 sha 会「自己推一版、下一轮叫醒自己」，所以 `foreignCommit()` 只在最新 commit 的作者不是我们时才算对方动态（作者认不出 —— 提交邮箱没关联 GitHub 账号 —— 时该通道对该 PR 不生效，宁可漏报也不自唤醒）。
+- **PR 守：只点 Request changes / Approve 现在会唤醒**。GitHub 上 review（含行内 `#discussion_r` 评论）**不产生** issue comment，旧查询只拉 `issues/{n}/comments`，所以「维护者点了要求修改、写了几条行内意见」完全看不见。现在 GraphQL 查询增选 `reviews(last:20)`（状态、作者、时间、行内评论条数，不取正文 —— 100 个 PR × 20 条 review 的正文足以把一次搜索撑到几 MB），唤醒消息里写清「要求修改 / 已批准 + 行内评论 N 条」，正文让会话自己去 PR 页看。review 与评论是两套 id 空间，水位分通道各自推进。
+- **升级不重报**：老状态里的水位是纯评论 id（数字），升级到三通道格式时若直接按新格式判定，每个已订阅的 PR 都会把历史评论重报一遍。现在按旧水位一次性对齐（`force` 观察），且**基线用旧水位而不是在途的最新值** —— 否则「升级当轮刚到的那条新评论」会被当成基线吞掉。Gitee 的 PR 列表若不带 `head.sha`，commit 通道在该仓库自然失效，不误报。
+
+### Changed
+
+- 唤醒消息标题按通道拼装：「有 N 条新评论、N 条新 review、新 commit abc1234」；只有评论时与旧版逐字一致（客户习惯不变）。「另有 N 条」那一行的计数改为通道变化数，避免「只有 commit 变化」时消息说「有 0 条新评论」。
+- `watch_pr_ack` 只推进**评论**通道：review 与 head sha 保持原值（这个工具说的是「这条评论我看过了」，不是「这个 PR 我看过了」，否则未读的 review / 新 commit 会被一起吞掉）。
+
+### 审计后加固（两组独立审计，均为 fresh context、未预置结论）
+
+- **P0（红队）**：一条**既没有评论也没有 review** 的 PR，首次订阅时 `changes === 0` 直接跳过，
+  从不写 obs 行 → `seen.headOid` 永远是空串 → `commitChanged('', sha)` 恒 false →
+  **commit 通道对「只有代码、没有讨论」的 PR 永久失效**。而这是最常见形态（我们自己开 PR、
+  先推一版，评审者之后又推一版）。现在无变化且本机无水位时先建立基线再跳过。
+- **P1（红队）**：升级当轮如果恰好来了一条 review，迁移基线把它当成「历史」并进水位 → 永久丢失。
+  现在迁移基线里 review 通道取**旧值**（空），让 `freshReviews` 照常判出来；代价是该 PR
+  窗口内已有 review 会重报一次（每 PR 一次，通常 0–3 条），按「宁可多叫一次，不漏」取舍。
+- **M1（正确性审计，本版第一稿引入的回退）**：v1 legacy 行（迁移后带 `handled`）升级对齐时传了
+  「在途最新值」，`observe()` 会把 cursor / delivered / handled 一起写成最新 → 决策房判 handled →
+  **升级当轮刚到的那条评论永久丢失**（主分支原来的 `legacyCursor: seenId` 是对的）。
+  现在 legacy 行与老数字水位走同一条路径，评论基线一律取**旧水位**。
+- **m1（正确性审计）**：升级后**先** `watch_pr_ack`（它只写 `p1:<评论>:<review>:-`，不含 sha）、
+  然后才第一次轮询 —— 该行已是 `p1:` 格式、`needsPrCursorMigration` 返回 false，基线里永远没有 sha
+  → 这条 PR 的 commit 通道永久失效。现在「有行但基线缺 sha」会在本轮补上（不唤醒）。
+- **m2（正确性审计）**：`itemTrace` 绕过 `seenComments` 投影直接读 obs 行，于是客户可见的
+  `watch_trace` / 面板时间线里出现了内部编码 `p1:12:88:abc`。现在 PR 行只暴露评论 id。
+- 配额：`reviews(last:5)`（原 20）。GraphQL 计点按「每个 connection 的请求数 ÷ 100」相加、
+  嵌套 connection 按父级条目数相乘 —— 20 条 review 的 `comments{totalCount}` 是 20×PR 数，
+  100 个 PR 时单这一项每轮约 15 点。**文档同步**：设计文档的配额结论、Gitee「commit 通道实际
+  不提供」（列表里 `head.user.login` 是 PR 作者，不是 commit 作者）、KB 里「A ack 后 B 会话跳过」
+  的真实表现（无水位只建基线；有旧水位按 retry 醒 1–2 次后静默）。
+- 配额噪音：一条真没有评论的 PR 水位一直是 0，旧条件每轮都走 REST 全量翻页。现在只有
+  「首次同步 / v1 迁移当轮」才全量，之后走列表自带的窗口。
+- `watch_pr_ack` 的 `commentId` 校验改成 `Number.isSafeInteger`（`1e300` 会让该 PR 永久静默且无法回退）。
+- `watch_ack` / `watch_pr_start` / `watch_pr_status` 的工具描述同步成「**当前版本**不再叫醒」
+  与「评论 / review / 对方的新 commit 三个通道」，不再对外承诺「永不叫醒」。
+
+### Tests
+
+- 全量 1493 → **1518**（新增 `test/pr-followup.test.mjs` 19 条：cursor 编解码、commit 作者判定、review 水位、消息格式、三通道轮询、升级迁移，含审计后补的两条 ——「无评论无 review 的 PR 必须建基线」与「升级当轮的新 review 不许被吞」；`test/ack-followup.test.mjs` 6 条：ack 后新评论 / 重开唤醒、无水位只建基线、标签不进指纹、未 ack 行为不退化）。既有 `gh-format` / `gitee` / `watch` 用例按新契约更新（查询串与 PR 列表字段），断言从「精确格式」改为「语义」（`parsePrCursor(...).commentId`），避免把格式锁死当成语义通过。
+
 ## [2.0.3] - 2026-11-30
 
 - **会话右栏改为轻量视图**：toolbar / 四页签 / 统计条在会话作用域不再渲染（完整能力仍在左栏全局页，标题旁「完整面板」进入）；窄栏（<=520px）页签横排可滚动、搜索独占一行、统计条两列、副标题最多两行、判定与设置页表格容器内横向滚动。

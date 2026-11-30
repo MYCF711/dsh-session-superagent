@@ -2346,10 +2346,13 @@ test('pollPrOnce 原生 v2：评论 11/12 分两轮交付，obs 逐轮前进', a
     const entry = prEntry({ watermarkVersion: 2, round: 0, obs: {} })
     const comments = Array.from({ length: 12 }, (_, i) => prComment(i + 1, 'alice'))
     await mod.__test.pollPrOnce({}, entry, 300_000, null, { ...prDeps([{ number: 7, comments }]), wake })
-    assert.equal(entry.obs['pr:7/comment'].delivered.cursor, 10)
+    // cursor 是 p1:评论:review:sha 的复合值（review / commit 也是水位的一部分），
+    // 所以断言**语义**：评论通道只推到展开的第 10 条。
+    const { parsePrCursor } = await import('../lib/pr-watch.js')
+    assert.equal(parsePrCursor(entry.obs['pr:7/comment'].delivered.cursor).commentId, 10)
     await mod.__test.pollPrOnce({}, entry, 300_000, null, { ...prDeps([{ number: 7, comments }]), wake })
     assert.equal(wake.calls.length, 2)
-    assert.equal(entry.obs['pr:7/comment'].delivered.cursor, 12)
+    assert.equal(parsePrCursor(entry.obs['pr:7/comment'].delivered.cursor).commentId, 12)
     assert.equal(entry.round >= 2, true)
   })
 })
@@ -2367,7 +2370,8 @@ test('pollPrOnce legacy seen=10：11 立即交付，12 下轮交付且不夹带 
     })
     assert.equal(wake.calls.length, 1, 'legacy 对齐不得吞掉 11')
     assert.match(wake.calls[0].text, /body 11/)
-    assert.equal(entry.obs['pr:7/comment'].delivered.cursor, 11)
+    const { parsePrCursor } = await import('../lib/pr-watch.js')
+    assert.equal(parsePrCursor(entry.obs['pr:7/comment'].delivered.cursor).commentId, 11)
     await mod.__test.pollPrOnce({}, entry, 300_000, null, {
       ...prDeps([{ number: 7, comments: Array.from({ length: 12 }, (_, i) => prComment(i + 1, 'alice')) }]), wake,
     })

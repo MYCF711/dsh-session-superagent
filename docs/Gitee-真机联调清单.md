@@ -378,9 +378,10 @@ $ node --input-type=module -e "parseRepoSpec + id 公式"
 同时 `/state`：`lastWake` 前进、`lastWakeCount` +1、`seen["IKSQJH"]` = 该条的 `updated_at`、`cursor` 前进。
 
 **看到别的说明什么**：
-- `filteredLog` 出现 **「机器人」** → 你是用 Gitee 的机器人/自动化账号建的（`isBot` 认 `type==='Bot'` 或 `[bot]` 后缀，`lib/watch.js:247`）；想收就把 `skipBots` 关掉。
+- `filteredLog` 出现 **「机器人」** → 你是用 Gitee 的机器人/自动化账号建的（`lib/watch.js` 的 `isBot` 认 `type==='Bot'` 或 `[bot]` 后缀）；想收就把 `skipBots` 关掉。
 - `filteredLog` 出现 **「不在标签白名单: xxx」** → 守上设了 `labels` 但这条没打对应标签。
-- `filteredLog` 出现 **「已 ack」** → 这条已经打过 ack 标签（`主理鱼:已处理`），`hasAckLabel` 是大小写不敏感的精确匹配（`lib/watch.js:462-465`）。
+- `filteredLog` 出现 **「已 ack」** → 这条已经打过 ack 标签（`主理鱼:已处理`），`hasAckLabel` 是大小写不敏感的精确匹配（`lib/watch.js`）。
+  **注意（2.0.4 起）**：这一行只表示「记账」，不再等于「本轮一定不叫醒」—— 同一版本不再叫醒，但对方又留言 / 重开 / 改内容仍会唤醒。
 - 什么都没发生且 `lastError` 为空、`lastPoll` 在动 → 看 `deferReason`：`active-hours`（不在活跃时段）或 `cap-*`（撞上每小时上限）。
 
 ### [ ] 3.2 把状态改成「进行中」（`progressing`）→ 应该唤醒（**Gitee 特有**）

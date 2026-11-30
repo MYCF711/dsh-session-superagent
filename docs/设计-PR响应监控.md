@@ -21,7 +21,9 @@
 |---|---|
 | 监控**我们提的** open PR 的**讨论评论** | 监控别人提的 PR |
 | GitHub + Gitee 双平台 | CI / 构建状态检测（m00285 已砍） |
-| 可选审计 / 对抗性审计 | 行级 review comment（`#discussion_r`） |
+| **review 状态与行内评论条数**（2.0.4 补：Request changes 不产生评论） | 行内评论**正文**（只给条数，正文让会话自己去看） |
+| **对方推的新 commit**（2.0.4 补：改完代码不留言） | 我们自己推的 commit（会自唤醒，按作者排除） |
+| 可选审计 / 对抗性审计 | 行级 review comment 的**逐条内容**展开 |
 | 唤醒会话，会话自己修复 + 回评 | 插件代写代码 / 代回评 |
 
 ---
@@ -50,31 +52,44 @@
   │
   ├─ 2. 过滤：只保留 headRepository ≠ baseRepository 的（真 fork PR）
   │
-  ├─ 3. 逐 PR 比对水位：拉最新 N 条讨论评论（N=10）
-  │     找出 databaseId > seenComments[pr] 的评论
+  ├─ 3. 逐 PR 比对水位：三通道
+  │     评论：拉最新讨论评论，databaseId > 评论水位
+  │     review：reviews(last:20)，databaseId > review 水位（两套 id 空间，不混比）
+  │     commit：head sha 变化**且**最新 commit 作者不是我们
   │
-  ├─ 4. 判定：未处理评论里**存在非本人**的 → 触发唤醒
+  ├─ 4. 判定：任一通道存在**非本人**的新动态 → 触发唤醒
   │     （最后一条是我也不漏掉中间对方发的）
   │
   ├─ 5. 唤醒：Agent.followup(结构化消息)
-  │     消息含：PR 号/标题/分支、评论者、时间、正文、处理建议
+  │     消息含：PR 号/标题/分支、评论者、时间、正文、评审结论、行内评论条数、新 commit 短 sha
   │
-  └─ 6. 记账：唤醒成功后 seenComments[pr] = 最新评论 id
-        PR 关闭/合并 → 从 seenComments 移除
+  └─ 6. 记账：唤醒成功后水位 = `p1:<展开的评论 id>:<review id>:<head sha>`
+        （评论只推进到**真正展开**的最后一条，没展开的下轮继续报）
+        PR 关闭/合并 → 从水位移除
         失败 → 指数退避（复用 bumpFailure，封顶 30 分钟）
 ```
 
-### 关键语义：「新评论」的判定
+### 关键语义：「新动态」的判定
 
-**不用「最后一条不是我」**，改用**水位**：
+**不用「最后一条不是我」**，改用**水位**（三通道各自一套）：
 
 ```js
-const fresh = comments.filter(c => c.databaseId > (seenComments[pr] || 0))
-const hasOther = fresh.some(c => c.author.login !== self)
+const freshComments = comments.filter(c => c.id > seen.commentId && c.author !== self)
+const freshReviews  = reviews.filter(r => r.id > seen.reviewId && r.author !== self)
+const freshCommit   = seen.headOid && headOid !== seen.headOid && headAuthor !== self
+if (freshComments.length || freshReviews.length || freshCommit) wake()
 ```
 
-理由：如果对方连发 A、B 两条，我们是先看到 B 再处理，用「最后一条」会漏掉 A。
-水位能把 A 也带进消息里。
+理由：
+- 如果对方连发 A、B 两条，我们是先看到 B 再处理，用「最后一条」会漏掉 A。水位能把 A 也带进消息里。
+- **review 与评论是两个 id 空间**（GitHub 的 review databaseId 与 issue comment databaseId 各自递增），
+  混在一个水位里要么永不触发、要么每轮重复触发。
+- **commit 必须带作者**：head 分支在我们自己的 fork 上，我们自己 push 也改 sha。只看 sha 会变成
+  「自己推一版、下一轮叫醒自己」。作者认不出（提交邮箱未关联 GitHub 账号）时该通道对该 PR 不生效。
+
+v2 起水位编码成不透明字符串 `p1:<commentId>:<reviewId>:<headOid|->`（见 `lib/pr-watch.js` 的
+`prCursor / parsePrCursor`）。`seenComments[pr]` 仍是**评论水位**的对外投影（面板 / 工具 / 老状态读它），
+只摘 commentId，不能写成整串。
 
 ---
 
@@ -104,6 +119,8 @@ const hasOther = fresh.some(c => c.author.login !== self)
       "adversarial": false,      // checkbox 2：对抗性审计
       "mode": "subagent"         // inline | subagent（默认 subagent）
     },
+    // 评论水位的对外投影（面板 / watch_pr_status / 老状态都读它）：只有评论 id。
+    // 真正的三通道水位在 obs 里：{"pr:48/comment": {"cursor": "p1:<评论>:<review>:<sha>"}}
     "seenComments": { "48": 6843186090, "41": 6844038761 },
     "ci": null,                  // 预留位（m00285）
     "lastPoll": 0,
@@ -118,6 +135,12 @@ const hasOther = fresh.some(c => c.author.login !== self)
 
 - 老状态文件（无 `kind` 字段）→ 默认 `kind: 'issue'`
 - 迁移函数放在 `lib/state-migration.js`（已有），新增 `migratePrWatchers()`
+- **2.0.4：水位从「数字评论 id」升级成 `p1:<评论>:<review>:<sha>`**。pollPrOnce 对老行做一次性
+  `observe(force)` 对齐；评论基线用**旧水位**（v1 legacy 行与老数字水位同一条路径），
+  否则「升级当轮刚到的那条新评论」会被 `observe()` 一起写进 delivered/handled 而永久丢失。
+  review 通道基线保持**旧值（空）**：宁可把该 PR 窗口内已有 review 重报一次（每 PR 一次，
+  通常 0–3 条），也不吞当轮刚到的 Request changes。commit sha 用**当前值**建基线 ——
+  留空会让 `commitChanged('', sha)` 恒 false，通道永久失效。
 
 ---
 
@@ -126,17 +149,26 @@ const hasOther = fresh.some(c => c.author.login !== self)
 ### 5.1 GitHub（GraphQL，已实测）
 
 ```graphql
-query($q: String!) {
-  search(query: $q, type: ISSUE, first: 20) {
+query {
+  search(query: "repo:{base} is:pr is:open author:@me", type: ISSUE, first: 20) {
+    pageInfo { hasNextPage }
     nodes {
       ... on PullRequest {
         number
         title
         isDraft
+        headRefName
         headRepository { nameWithOwner }
         baseRepository { nameWithOwner }
-        comments(last: 10) {
-          nodes { databaseId author { login } createdAt body viewerDidAuthor }
+        headRefOid
+        commits(last: 1) { nodes { oid author { user { login } } } }
+        comments(last: 100) {
+          pageInfo { hasPreviousPage }
+          nodes { databaseId author { login } createdAt body }
+        }
+        reviews(last: 5) {
+          pageInfo { hasPreviousPage }
+          nodes { databaseId state submittedAt author { login } comments { totalCount } }
         }
       }
     }
@@ -147,7 +179,14 @@ query($q: String!) {
 - `$q` = `repo:{base} is:pr is:open author:@me`
 - **必须用 `databaseId`**（`id` 是 base64 node id，不能做数值比较）
 - `viewerDidAuthor` 可作辅助判定，但主判定用 `author.login !== self`
-- 配额：Search API 独立池（约 30 次/分钟），每轮 1 次查询
+- **`commits(last:1)` 的 `author.user.login`** 是 commit 作者判定；`headRefOid` 兜底拿 sha。
+- **`reviews` 不取 body**：review 正文足以把一次搜索查询撑到几 MB，而正文只在真要改的时候才有用，
+  那时会话自己去 PR 页看；这里只留 `totalCount` 让唤醒消息能说「有 N 条行内评论」。
+- 配额：HTTP 仍是**每轮 1 次请求**，但 GraphQL 的**计点**比改动前高：点数按「每个 connection
+  的请求数 ÷ 100」累加，嵌套 connection 按**父级条目数**相乘。`comments(last:100)`、
+  `reviews(last:5)`、`commits(last:1)` 各约 1×N，`reviews{comments{totalCount}}` 约 5×N ——
+  100 个 PR 时约 8 点/轮（改动前约 1 点）。30 s 间隔≈960 点/小时，仍在 5000 点/小时的额度内；
+  把 `reviews` 从 20 收到 5 就是为了这一段（20 时约 23 点/轮）。
 
 ### 5.2 Gitee（REST）
 
@@ -317,6 +356,11 @@ issue 守的隔离能力不受影响。
 | Gitee 评论 `direction=desc` 是否稳定 | **未验**，加兜底（全量拉再本地排序） |
 | fork PR 与同仓库分支 PR 混杂 | 用 `head.repo.full_name !== base.repo.full_name` 排除，**未验**同仓库 PR 的字段 |
 | 面板 disabled 状态在重渲染后丢失 | 加 client.test 断言 |
+| **review 窗口截断**（`reviews(last:5)` 还有更早的） | `last` 取尾部，**最新的 review 一定在**，max id 仍安全；首次同步不把水位当「一条都没有」 |
+| **Gitee 的 commit 通道实际上不提供** | Gitee 列表里 `head.user.login` 是 PR 作者（我们），不是 commit 作者；认不出作者的提交一律不算对方动态，所以即使返回 `head.sha` 也不启用。已写进 `lib/gitee.js` 的字段注释 |
+| **commit 作者认不出**（提交邮箱未关联 GitHub 账号） | 该 PR 的 commit 通道不生效（`foreignCommit` 返回 false）。宁可漏报也不自唤醒；评论 / review 两个通道不受影响 |
+| **升级当轮的对齐** | 用例覆盖：legacy 行（含已处置）与新评论、数字水位与新内容、数字水位无新内容、ack 先于首轮轮询（补基线） |
+| **同轮并列事件的 cursor 选择**（既有缺陷，被新格式放大） | `mergeRow` 在等高 round 时按**字符串字典序**选 cursor，`p1:9…` > `p1:10…`；后果是同一批评论可能**重报一次**（不是静默）。需两个快照落在同一 round（两宿主并发写同一守）。不在本版修，登记在此 |
 
 **没有实测的不得写成通过**（AGENTS.md）。
 
@@ -329,3 +373,23 @@ issue 守的隔离能力不受影响。
 3. 文档路径：`docs/设计-PR响应监控.md`。
 
 **设计已批准，进入 writing-plans 阶段。**
+
+---
+
+## 十二、2.0.4 修订：从「只看评论」到三通道
+
+用户现场（2026-12-01）：我们回评一次、PR 没合并，对方**又留言**能触发（这一条原本就成立），但
+（a）对方改完代码把分支推上来不留言、（b）只点 Request changes 写行内意见，这两种都完全不触发，
+会话再也没机会继续处理。
+
+| 通道 | 旧 | 2.0.4 |
+|---|---|---|
+| 讨论评论 | id > 水位 | 不变 |
+| review（Approve / Request changes / 行内） | 不看 | `reviews(last:20)` 的 databaseId 水位，独立一套 |
+| 新 commit | 不看 | head sha 变化 + 最新 commit 作者不是我们 |
+
+水位随之从数字升级成 `p1:<comment>:<review>:<sha>`；`watch_pr_ack` 仍只推评论通道。
+反向用例（`test/pr-followup.test.mjs`）：自己 push 不自唤醒、同一 sha 不重复唤醒、升级不重报、
+截断时 review/commit 不随未展开的评论一起重报。
+
+**未做**：行内评论正文展开（只给条数）、CI 状态、对方删评论后的水位回退。

@@ -385,6 +385,9 @@ test('listGiteePrs 把 head/base 仓库、作者、分支归一成下游认识�
     baseRepo: 'o/r',
     headLogin: 'iJetLi',
     headRef: 'b',
+    // 这份 fixture 的 head 没有 sha → 空串（commit 水位通道在 Gitee 上自然失效，
+    // 不把空串当成「变化」）。
+    headOid: '',
   }])
   assert.ok(urls[0].startsWith('https://gitee.com/api/v5/repos/o/r/pulls?'), urls[0])
   assert.ok(urls[0].includes('state=open'), '只要开着的 PR：' + urls[0])
