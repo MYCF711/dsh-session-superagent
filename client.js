@@ -1400,7 +1400,7 @@ window.__ModuleLoader__.load({
       { key: 'ignoreLabels', label: '排除这些标签', kind: 'text', placeholder: '逗号分隔，留空 = 不排除', hint: '命中任意一个就跳过，优先级高于上面的白名单' },
       { key: 'allowAuthors', label: '只理这些人提的', kind: 'text', group: '评论设置', placeholder: AUTHOR_LIST_PLACEHOLDER, hint: '不在名单里的人提的 issue/PR 不会叫醒你（Gitee 也可以填）' },
       // 两个排除名单必须紧跟白名单：三类名单是一组语义，拆开摆最容易填错。
-      { key: 'ignoreAuthors', label: '排除这些人提的', kind: 'text', placeholder: 'GitHub 登录名，逗号分隔，留空 = 不排除', hint: '按 Issue/PR 创建者排除（大小写不敏感，可带 @）；和上面的白名单同时填时以白名单为准' },
+      { key: 'ignoreAuthors', label: '排除这些人提的', kind: 'text', placeholder: 'GitHub 登录名，逗号分隔，留空 = 不排除', hint: '按 Issue/PR 创建者排除（大小写不敏感，可带 @）；与白名单同时命中时排除优先（和「排除这些标签」优先于「只处理这些标签」一致）' },
       { key: 'ignoreCommenters', label: '排除这些人的评论', kind: 'text', placeholder: '评论作者登录名，逗号分隔，留空 = 不排除', hint: '只在「只看新评论」判定时生效：这些人的评论不叫醒你；不影响创建者，也不影响改标签等非评论更新' },
       { key: 'commentIdentity', label: '评论身份', kind: 'select', placeholder: '', options: [
         { value: 'gh', label: 'gh 账号（默认）' },

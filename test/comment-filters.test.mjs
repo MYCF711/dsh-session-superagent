@@ -114,9 +114,12 @@ test('排除创建者与排除评论者是两个独立维度（filterReason）',
   const filters = normalizeFilters({ ignoreAuthors: ['@BotUser'], ignoreCommenters: ['noisy'] })
   assert.equal(filterReason({ user: { login: 'botuser' }, state: 'open', labels: [] }, filters), '排除创建者: @botuser')
   assert.equal(filterReason({ user: { login: 'human' }, state: 'open', labels: [] }, filters), null, '评论者名单不影响创建者')
-  // 白名单点名的人不被排除名单重复挡掉（两个名单语义独立）
+  // 排除优先于白名单（与 ignoreLabels 优先于 labels 同一口径）：同时点名时排除赢。
   const both = mergeFilters(filters, { allowAuthors: ['botuser'] })
-  assert.equal(filterReason({ user: { login: 'botuser' }, state: 'open', labels: [] }, both), null)
+  assert.equal(filterReason({ user: { login: 'botuser' }, state: 'open', labels: [] }, both), '排除创建者: @botuser',
+    '同时出现在白名单与排除名单时，排除优先')
+  assert.equal(filterReason({ user: { login: 'alice' }, state: 'open', labels: [] }, both), '作者不在名单: @alice',
+    '白名单外的作者仍按白名单过滤（排除名单只负责「排除优先」，不放宽白名单）')
   // 部分更新不能清掉另外两项
   const merged = mergeFilters(filters, { ignoreCommenters: ['other'] })
   assert.deepEqual(merged.ignoreAuthors, ['BotUser'])
