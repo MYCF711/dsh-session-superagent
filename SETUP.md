@@ -114,7 +114,7 @@ watch_ack({repo:"owner/name", number:123, note:"安装验收：首轮唤醒已�
 
 1. 操作者在 GitHub 创建/选择一个 GitHub App，权限只勾 **Issues: Read and write**，安装到目标仓库；
 2. 记下 App 设置页的 **App ID**，以及安装页地址栏 `/installations/<数字>` 里的 **Installation ID**；
-3. 把 App 页面下载的 PEM 私钥放到**宿主这台机器**上（服务端能读到的绝对路径），不要发到聊天里；
+3. 把 App 页面下载的 PEM 私钥放到**宿主这台机器**上（服务端能读到的绝对路径），不要发到聊天里。存放建议：放用户目录下的专用目录（例如 `~/.config/dsh-apps/`），权限 `600`（Windows：文件属性 → 安全，只保留当前账户），**不要放仓库目录、同步盘或共享目录**；插件会拒绝 group/world 可读的私钥并在 `watch_doctor` 里点名。
 4. 在面板「设置 → 凭证」依次填 App ID、Installation ID、私钥文件路径。保存后状态行应显示「已配置」；缺项会点名缺哪一项；
 5. 在守的表单「评论设置 → 评论身份」选「GitHub App 安装身份」，保存。
 

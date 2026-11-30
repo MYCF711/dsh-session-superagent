@@ -106,7 +106,7 @@ watch_start({ repo: "owner/name", onlyNewComments: true })
 
 默认 `watch_ack({ comment: true })` 的评论挂在 `gh` 登录账号名下。想让评论显示为 `<app-slug>[bot]`：
 
-1. 在「设置 → 凭证」填 **App ID**、**Installation ID** 和**服务端可读的私钥文件绝对路径**。私钥内容不上传、不回显、不进日志；浏览器只看到「配到哪一步、缺哪一项」。
+1. 在「设置 → 凭证」填 **App ID**、**Installation ID** 和**服务端可读的私钥文件绝对路径**。私钥内容不上传、不回显、不进日志；浏览器只看到「配到哪一步、缺哪一项」。私钥放在用户目录、权限 `600`（Windows 用 ACL 只留当前账户），不要放仓库目录或同步盘——权限过宽会被服务端直接拒绝并在 `watch_doctor` 里点名。
 2. 给这条守选评论身份（只影响 `watch_ack` 的 GitHub Issue 评论，标签仍由 `gh` 打）：
 
 ```text
@@ -198,7 +198,7 @@ Gitee 没有 ETag，每轮会真读一次列表；私有仓库需要在面板里
 
 ## 验证
 
-当前共 1539 项单测；以下为 2.0.1 的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与 12 工具通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
+当前共 1540 项单测；以下为 2.0.1 的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与 12 工具通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
 
 ### 贡献归属门禁
 

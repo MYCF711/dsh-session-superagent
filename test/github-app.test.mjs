@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash, createVerify, generateKeyPairSync } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { tempDir } from './fixtures/tmpdir.mjs'
@@ -26,7 +26,8 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 function keyFile(pem = privateKey) {
   const dir = tempDir('zhuli-app-key-')
   const file = join(dir, 'app.pem')
-  writeFileSync(file, pem)
+  // 私钥必须 0600：权限校验会拒绝 group/world 可读（默认 umask 下 0644 会被拒）。
+  writeFileSync(file, pem, { mode: 0o600 })
   return file
 }
 
@@ -272,5 +273,46 @@ test('bot 身份兜底：安装令牌没有用户权限（/user 403）时用 GET
   // 缓存：再问一次不再打 /app
   await provider.botUser('o/a')
   assert.equal(calls.filter((url) => url.endsWith('/app')).length, 1)
+})
+
+
+test('私钥权限：0644/0640 拒绝、0600 正常；Windows 只允许当前用户', () => {
+  const dir = tempDir('zhuli-app-mode-')
+  const file = join(dir, 'app.pem')
+  writeFileSync(file, privateKey, { mode: 0o600 })
+
+  chmodSync(file, 0o644)
+  assert.throws(() => createKeyReader()(file), (error) => {
+    assert.equal(error.code, 'app-private-key-too-open')
+    assert.match(error.message, /644/)
+    assert.match(error.message, /chmod 600/)
+    assert.equal(String(error.message).includes(file), false, '错误里不带真实路径')
+    return true
+  })
+  chmodSync(file, 0o640)
+  assert.throws(() => createKeyReader()(file), (error) => error.code === 'app-private-key-too-open')
+  chmodSync(file, 0o600)
+  assert.equal(typeof createKeyReader()(file).fingerprint, 'string', '0600 必须正常读取')
+
+  // Windows：chmod 无效，查 icacls；只允许当前用户
+  const onlyMe = createKeyReader({
+    platform: 'win32', currentUser: 'woisol',
+    aclCheck: () => ({ ok: true, text: 'C:\\keys\\app.pem DESKTOP-ABC\\woisol:(R,W)' }),
+  })
+  assert.equal(typeof onlyMe(file).fingerprint, 'string')
+  const someoneElse = createKeyReader({
+    platform: 'win32', currentUser: 'woisol',
+    aclCheck: () => ({ ok: true, text: 'C:\\keys\\app.pem DESKTOP-ABC\\woisol:(R,W)\n           BUILTIN\\Users:(R)' }),
+  })
+  assert.throws(() => someoneElse(file), (error) => {
+    assert.equal(error.code, 'app-private-key-too-open')
+    assert.match(error.message, /builtin\\users|BUILTIN\\Users/i)
+    return true
+  })
+  const unverifiable = createKeyReader({
+    platform: 'win32', currentUser: 'woisol',
+    aclCheck: () => ({ ok: false, text: 'access denied' }),
+  })
+  assert.throws(() => unverifiable(file), (error) => error.code === 'app-private-key-permissions-unverifiable')
 })
 

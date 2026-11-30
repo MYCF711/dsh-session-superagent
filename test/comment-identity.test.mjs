@@ -20,7 +20,7 @@ const { privateKey } = generateKeyPairSync('rsa', {
   publicKeyEncoding: { type: 'spki', format: 'pem' },
 })
 const KEY_PATH = join(STATE_DIR, 'app.pem')
-writeFileSync(KEY_PATH, privateKey)
+writeFileSync(KEY_PATH, privateKey, { mode: 0o600 })
 
 const PANEL_TOKEN = 'ghp_' + 'a'.repeat(36)
 const APP_CONFIG = { appId: '12345', installationId: '67890', privateKeyPath: KEY_PATH }

@@ -175,7 +175,7 @@ test('watch_doctor：选了 App 但凭据缺失 -> FAIL 点名缺项，且不泄
 test('watch_doctor：App 凭据完整 -> 私钥可读 + 离线时跳过令牌换取', async () => {
   const keyDir = tempDir('zhuli-doctor-key-')
   const keyPath = join(keyDir, 'app.pem')
-  writeFileSync(keyPath, '-----BEGIN RSA PRIVATE KEY-----\nnot-real\n-----END RSA PRIVATE KEY-----\n')
+  writeFileSync(keyPath, '-----BEGIN RSA PRIVATE KEY-----\nnot-real\n-----END RSA PRIVATE KEY-----\n', { mode: 0o600 })
   writeFileSync(join(STATE_DIR, 'secrets.json'), JSON.stringify({
     githubApp: { appId: '123', installationId: '456', privateKeyPath: keyPath },
   }))
