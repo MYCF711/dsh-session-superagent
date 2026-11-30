@@ -25,14 +25,29 @@
 - **P1（红队）**：升级当轮如果恰好来了一条 review，迁移基线把它当成「历史」并进水位 → 永久丢失。
   现在迁移基线里 review 通道取**旧值**（空），让 `freshReviews` 照常判出来；代价是该 PR
   窗口内已有 review 会重报一次（每 PR 一次，通常 0–3 条），按「宁可多叫一次，不漏」取舍。
+- **M1（正确性审计，本版第一稿引入的回退）**：v1 legacy 行（迁移后带 `handled`）升级对齐时传了
+  「在途最新值」，`observe()` 会把 cursor / delivered / handled 一起写成最新 → 决策房判 handled →
+  **升级当轮刚到的那条评论永久丢失**（主分支原来的 `legacyCursor: seenId` 是对的）。
+  现在 legacy 行与老数字水位走同一条路径，评论基线一律取**旧水位**。
+- **m1（正确性审计）**：升级后**先** `watch_pr_ack`（它只写 `p1:<评论>:<review>:-`，不含 sha）、
+  然后才第一次轮询 —— 该行已是 `p1:` 格式、`needsPrCursorMigration` 返回 false，基线里永远没有 sha
+  → 这条 PR 的 commit 通道永久失效。现在「有行但基线缺 sha」会在本轮补上（不唤醒）。
+- **m2（正确性审计）**：`itemTrace` 绕过 `seenComments` 投影直接读 obs 行，于是客户可见的
+  `watch_trace` / 面板时间线里出现了内部编码 `p1:12:88:abc`。现在 PR 行只暴露评论 id。
+- 配额：`reviews(last:5)`（原 20）。GraphQL 计点按「每个 connection 的请求数 ÷ 100」相加、
+  嵌套 connection 按父级条目数相乘 —— 20 条 review 的 `comments{totalCount}` 是 20×PR 数，
+  100 个 PR 时单这一项每轮约 15 点。**文档同步**：设计文档的配额结论、Gitee「commit 通道实际
+  不提供」（列表里 `head.user.login` 是 PR 作者，不是 commit 作者）、KB 里「A ack 后 B 会话跳过」
+  的真实表现（无水位只建基线；有旧水位按 retry 醒 1–2 次后静默）。
 - 配额噪音：一条真没有评论的 PR 水位一直是 0，旧条件每轮都走 REST 全量翻页。现在只有
   「首次同步 / v1 迁移当轮」才全量，之后走列表自带的窗口。
-- `watch_ack` 的工具描述、`docs/kb/promises-need-both-ends.md`、`scripts/audit-promises.mjs`
-  的承诺文案同步成「**当前版本**不再叫醒」，不再对外承诺「永不叫醒」。
+- `watch_pr_ack` 的 `commentId` 校验改成 `Number.isSafeInteger`（`1e300` 会让该 PR 永久静默且无法回退）。
+- `watch_ack` / `watch_pr_start` / `watch_pr_status` 的工具描述同步成「**当前版本**不再叫醒」
+  与「评论 / review / 对方的新 commit 三个通道」，不再对外承诺「永不叫醒」。
 
 ### Tests
 
-- 全量 1493 → **1515**（新增 `test/pr-followup.test.mjs` 16 条：cursor 编解码、commit 作者判定、review 水位、消息格式、三通道轮询、升级迁移，含审计后补的两条 ——「无评论无 review 的 PR 必须建基线」与「升级当轮的新 review 不许被吞」；`test/ack-followup.test.mjs` 6 条：ack 后新评论 / 重开唤醒、无水位只建基线、标签不进指纹、未 ack 行为不退化）。既有 `gh-format` / `gitee` / `watch` 用例按新契约更新（查询串与 PR 列表字段），断言从「精确格式」改为「语义」（`parsePrCursor(...).commentId`），避免把格式锁死当成语义通过。
+- 全量 1493 → **1518**（新增 `test/pr-followup.test.mjs` 19 条：cursor 编解码、commit 作者判定、review 水位、消息格式、三通道轮询、升级迁移，含审计后补的两条 ——「无评论无 review 的 PR 必须建基线」与「升级当轮的新 review 不许被吞」；`test/ack-followup.test.mjs` 6 条：ack 后新评论 / 重开唤醒、无水位只建基线、标签不进指纹、未 ack 行为不退化）。既有 `gh-format` / `gitee` / `watch` 用例按新契约更新（查询串与 PR 列表字段），断言从「精确格式」改为「语义」（`parsePrCursor(...).commentId`），避免把格式锁死当成语义通过。
 
 ## [2.0.3] - 2026-11-30
 

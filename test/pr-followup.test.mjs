@@ -91,7 +91,7 @@ test('buildPrWakeText：只有新 commit 时给出短 sha 与同步提示', () =
     comments: [], commit: 'abcdef1234567',
   })
   const lines = text.split('\n')
-  assert.equal(lines[0], '【PR 响应】o/r#48 有 新 commit abcdef1')
+  assert.equal(lines[0], '【PR 响应】o/r#48 有 commit abcdef1')
   assert.ok(lines.some((line) => line.startsWith('新 commit: abcdef1')), text)
   assert.match(text, /先同步/)
 })
@@ -103,7 +103,7 @@ test('buildPrWakeText：三通道混合时标题按顺序列全', () => {
     reviews: [{ author: 'bob', state: 'APPROVED', submittedAt: 'x', inlineCount: 0 }],
     commit: 'abcdef1',
   })
-  assert.equal(text.split('\n')[0], '【PR 响应】o/r#48 有 1 条新评论、1 条新 review、新 commit abcdef1')
+  assert.equal(text.split('\n')[0], '【PR 响应】o/r#48 有 1 条新评论、1 条新 review、commit abcdef1')
 })
 
 // ── 轮询集成 ──────────────────────────────────────────────────────────────
@@ -359,6 +359,83 @@ test('升级当轮刚到的新 review 不能被当成基线吞掉', async () => 
   })
   assert.equal(wake.calls.length, 1, '升级当轮到的 review 必须唤醒')
   assert.match(wake.calls[0], /已批准/, wake.calls[0])
+})
+
+test('v1 legacy 行（已处置）+ 升级当轮的新评论：必须唤醒，不许被 handled 吞掉', async () => {
+  // 正确性审计 2026-12-01 M1：legacy 行对齐时若传「在途最新值」，`observe()` 会把
+  // cursor / delivered / handled 一起写成最新 → decideWatermark 判 handled →
+  // 升级当轮刚到的那条评论永久丢失（主分支原来的 `legacyCursor: seenId` 是对的）。
+  const wake = fakeWake()
+  const entry = entryOf({
+    seenComments: { 7: 5 },
+    round: 3,
+    obs: {
+      'pr:7/comment': {
+        cursor: 'v1:2026-11-30T00:00:00Z',
+        delivered: { cursor: 'v1:2026-11-30T00:00:00Z', round: 2, at: '2026-11-30T00:00:00Z' },
+        handled: { cursor: 'v1:2026-11-30T00:00:00Z', round: 3, at: '2026-11-30T01:00:00Z' },
+        retries: 0,
+        round: 3,
+        legacy: true,
+      },
+    },
+  })
+  await mod.__test.pollPrOnce({}, entry, 300_000, null, {
+    ...deps([{ number: 7, headOid: 'aaa1111', headAuthor: 'alice', comments: [comment(5, 'alice'), comment(6, 'alice')] }]),
+    wake,
+  })
+  assert.equal(wake.calls.length, 1, 'legacy 对齐不得吞掉当轮新评论')
+  assert.match(wake.calls[0], /body 6/)
+  assert.doesNotMatch(wake.calls[0], /body 5/, '老评论仍不许重报')
+})
+
+test('升级后先 watch_pr_ack 再轮询：commit 通道要能补上基线并继续唤醒', async () => {
+  // 正确性审计 2026-12-01 m1：watch_pr_ack 只写 `p1:<评论>:<review>:-`（没有 sha），
+  // 若它发生在第一次轮询之前，`needsPrCursorMigration` 会因为「已经是 p1 格式」返回 false，
+  // 基线里永远没有 sha → 这条 PR 的 commit 通道永久失效。
+  const wake = fakeWake()
+  const entry = entryOf({
+    seenComments: { 7: 7 },
+    round: 3,
+    obs: {
+      'pr:7/comment': {
+        cursor: 'p1:7:0:-',
+        delivered: { cursor: 5, round: 1, at: '2026-11-30T00:00:00Z' },
+        handled: { cursor: 'p1:7:0:-', round: 3, at: '2026-11-30T01:00:00Z' },
+        retries: 0,
+        round: 3,
+      },
+    },
+  })
+  const base = [{ number: 7, headOid: 'aaa1111', headAuthor: 'alice', comments: [comment(7, 'alice')] }]
+  await mod.__test.pollPrOnce({}, entry, 300_000, null, { ...deps(base), wake })
+  assert.equal(wake.calls.length, 0, '首轮无新动态不该唤醒')
+  assert.equal(parsePrCursor(entry.obs['pr:7/comment'].cursor).headOid, 'aaa1111', '必须把 sha 补进基线')
+
+  await mod.__test.pollPrOnce({}, entry, 300_000, null, {
+    ...deps([{ number: 7, headOid: 'bbb2222', headAuthor: 'alice', comments: [comment(7, 'alice')] }]),
+    wake,
+  })
+  assert.equal(wake.calls.length, 1, '补上基线之后对方再推 commit 必须能唤醒')
+  assert.match(wake.calls[0], /新 commit/)
+})
+
+test('itemTrace 对 PR 行只暴露评论 id，不是 p1 复合串（面板时间线要能显示）', async () => {
+  // 正确性审计 2026-12-01 m2：`itemTrace` 绕过 seenComments 投影直接读 obs 行，
+  // 于是客户可见的水位变成 `p1:12:88:abc`，面板把它当时间戳展示。
+  const { itemTrace } = await import('../lib/watch.js')
+  const trace = itemTrace({
+    repo: 'o/r',
+    obs: {
+      'pr:7/comment': {
+        cursor: 'p1:12:88:abc',
+        delivered: { cursor: 'p1:12:88:abc', round: 2, at: '2026-11-30T00:00:00Z' },
+        handled: { cursor: 'p1:12:88:abc', round: 3, at: '2026-11-30T01:00:00Z' },
+        round: 3,
+      },
+    },
+  }, 7)
+  assert.equal(trace.seen, 12, '对外只给评论 id：' + JSON.stringify(trace.seen))
 })
 
 test('截断场景：commit 与 review 已经整条写进消息，交付后不再重复', async () => {

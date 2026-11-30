@@ -275,7 +275,8 @@ test('buildPrSearchQuery 带 repo 与 author:@me', async () => {
       + ' comments(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login}'
       + ' createdAt body}}'
       // reviews：Request changes / Approve 不产生 issue comment，必须单独查。
-      + ' reviews(last:20){pageInfo{hasPreviousPage} nodes{databaseId state submittedAt'
+      // last:5 是查配额定的：嵌套 comments{totalCount} 的计点按父级条目数相乘。
+      + ' reviews(last:5){pageInfo{hasPreviousPage} nodes{databaseId state submittedAt'
       + ' author{login} comments{totalCount}}}}}}}',
     '查询串与实测形状不一致：' + q,
   )

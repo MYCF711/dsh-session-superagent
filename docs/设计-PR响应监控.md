@@ -136,8 +136,11 @@ v2 起水位编码成不透明字符串 `p1:<commentId>:<reviewId>:<headOid|->`�
 - 老状态文件（无 `kind` 字段）→ 默认 `kind: 'issue'`
 - 迁移函数放在 `lib/state-migration.js`（已有），新增 `migratePrWatchers()`
 - **2.0.4：水位从「数字评论 id」升级成 `p1:<评论>:<review>:<sha>`**。pollPrOnce 对老行做一次性
-  `observe(force)` 对齐；基线用**旧水位**而不是在途的最新值，否则「升级当轮刚到的那条新评论」
-  会被当成基线吞掉。review / sha 两条新通道没有旧值，用当前值建立基线（不重报历史 review）。
+  `observe(force)` 对齐；评论基线用**旧水位**（v1 legacy 行与老数字水位同一条路径），
+  否则「升级当轮刚到的那条新评论」会被 `observe()` 一起写进 delivered/handled 而永久丢失。
+  review 通道基线保持**旧值（空）**：宁可把该 PR 窗口内已有 review 重报一次（每 PR 一次，
+  通常 0–3 条），也不吞当轮刚到的 Request changes。commit sha 用**当前值**建基线 ——
+  留空会让 `commitChanged('', sha)` 恒 false，通道永久失效。
 
 ---
 
@@ -163,7 +166,7 @@ query {
           pageInfo { hasPreviousPage }
           nodes { databaseId author { login } createdAt body }
         }
-        reviews(last: 20) {
+        reviews(last: 5) {
           pageInfo { hasPreviousPage }
           nodes { databaseId state submittedAt author { login } comments { totalCount } }
         }
@@ -177,10 +180,13 @@ query {
 - **必须用 `databaseId`**（`id` 是 base64 node id，不能做数值比较）
 - `viewerDidAuthor` 可作辅助判定，但主判定用 `author.login !== self`
 - **`commits(last:1)` 的 `author.user.login`** 是 commit 作者判定；`headRefOid` 兜底拿 sha。
-- **`reviews` 不取 body**：100 个 PR × 20 条 review 的正文足以把一次搜索查询撑到几 MB，
-  而正文只在真要改的时候才有用，那时会话自己去 PR 页看；这里只留 `totalCount` 让唤醒消息能说
-  「有 N 条行内评论」。
-- 配额：Search API 独立池（约 30 次/分钟），每轮 1 次查询（新增字段不增加请求数）。
+- **`reviews` 不取 body**：review 正文足以把一次搜索查询撑到几 MB，而正文只在真要改的时候才有用，
+  那时会话自己去 PR 页看；这里只留 `totalCount` 让唤醒消息能说「有 N 条行内评论」。
+- 配额：HTTP 仍是**每轮 1 次请求**，但 GraphQL 的**计点**比改动前高：点数按「每个 connection
+  的请求数 ÷ 100」累加，嵌套 connection 按**父级条目数**相乘。`comments(last:100)`、
+  `reviews(last:5)`、`commits(last:1)` 各约 1×N，`reviews{comments{totalCount}}` 约 5×N ——
+  100 个 PR 时约 8 点/轮（改动前约 1 点）。30 s 间隔≈960 点/小时，仍在 5000 点/小时的额度内；
+  把 `reviews` 从 20 收到 5 就是为了这一段（20 时约 23 点/轮）。
 
 ### 5.2 Gitee（REST）
 
@@ -350,10 +356,11 @@ issue 守的隔离能力不受影响。
 | Gitee 评论 `direction=desc` 是否稳定 | **未验**，加兜底（全量拉再本地排序） |
 | fork PR 与同仓库分支 PR 混杂 | 用 `head.repo.full_name !== base.repo.full_name` 排除，**未验**同仓库 PR 的字段 |
 | 面板 disabled 状态在重渲染后丢失 | 加 client.test 断言 |
-| **review 窗口截断**（`reviews(last:20)` 还有更早的） | 只看到最近 20 条，但**最新一条一定在**，max id 仍安全；首次同步不把水位当「一条都没有」 |
-| **Gitee 的 head.sha 是否稳定返回** | **未验**。没返回时该仓库的 commit 通道自然失效（`commitChanged('', x)` 恒 false），不会误报，但也不会唤醒 |
+| **review 窗口截断**（`reviews(last:5)` 还有更早的） | `last` 取尾部，**最新的 review 一定在**，max id 仍安全；首次同步不把水位当「一条都没有」 |
+| **Gitee 的 commit 通道实际上不提供** | Gitee 列表里 `head.user.login` 是 PR 作者（我们），不是 commit 作者；认不出作者的提交一律不算对方动态，所以即使返回 `head.sha` 也不启用。已写进 `lib/gitee.js` 的字段注释 |
 | **commit 作者认不出**（提交邮箱未关联 GitHub 账号） | 该 PR 的 commit 通道不生效（`foreignCommit` 返回 false）。宁可漏报也不自唤醒；评论 / review 两个通道不受影响 |
-| **升级当轮的对齐** | 已加两条用例：有新内容必须唤醒、没新内容不许重报 |
+| **升级当轮的对齐** | 用例覆盖：legacy 行（含已处置）与新评论、数字水位与新内容、数字水位无新内容、ack 先于首轮轮询（补基线） |
+| **同轮并列事件的 cursor 选择**（既有缺陷，被新格式放大） | `mergeRow` 在等高 round 时按**字符串字典序**选 cursor，`p1:9…` > `p1:10…`；后果是同一批评论可能**重报一次**（不是静默）。需两个快照落在同一 round（两宿主并发写同一守）。不在本版修，登记在此 |
 
 **没有实测的不得写成通过**（AGENTS.md）。
 
