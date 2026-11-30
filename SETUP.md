@@ -107,3 +107,16 @@ watch_ack({repo:"owner/name", number:123, note:"安装验收：首轮唤醒已�
 `comment:true` 是另一项**显式写操作**：会把 `note` 作为评论发布到原 issue/PR，只有操作者明确同意评论正文后才使用；Gitee 回写 PR 时还要传 `kind:"pull"`。
 
 最后交付：仓库与绑定会话、面板所见、首轮唤醒条目、ack 结果，以及 `watch_stop` 回滚方式。首轮先窄后宽，噪音偏大时优先收紧白名单或过滤，而不是增加唤醒频率。
+
+## 6. 可选：GitHub App 评论身份
+
+默认评论挂在操作者的 `gh` 登录账号名下。要让评论显示为 `<app-slug>[bot]`，**先确认操作者真的要这么干**（这是可选项，不配也能用）：
+
+1. 操作者在 GitHub 创建/选择一个 GitHub App，权限只勾 **Issues: Read and write**，安装到目标仓库；
+2. 记下 App 设置页的 **App ID**，以及安装页地址栏 `/installations/<数字>` 里的 **Installation ID**；
+3. 把 App 页面下载的 PEM 私钥放到**宿主这台机器**上（服务端能读到的绝对路径），不要发到聊天里。存放建议：放用户目录下的专用目录（例如 `~/.config/dsh-apps/`），权限 `600`（Windows：文件属性 → 安全，只保留当前账户），**不要放仓库目录、同步盘或共享目录**；插件会拒绝 group/world 可读的私钥并在 `watch_doctor` 里点名。
+4. 在面板「设置 → 凭证」依次填 App ID、Installation ID、私钥文件路径。保存后状态行应显示「已配置」；缺项会点名缺哪一项；
+5. 在守的表单「评论设置 → 评论身份」选「GitHub App 安装身份」，保存。
+
+验收（真机）：让这条守 ack 一条测试 issue（`watch_ack({ ..., comment: true, note: "..." })`），到远端确认评论作者是 `<app-slug>[bot]`、标签仍在。若报认证/权限错误：插件**不会**改用个人账号补发，按报错去核对 App ID / Installation ID / 私钥是否匹配、仓库是否在安装授权里。
+

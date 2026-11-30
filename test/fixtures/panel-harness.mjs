@@ -292,6 +292,10 @@ function walkInner(node, out) {
 
 
 /** 主理鱼面板的 useState 队列：snap / tab / notice / form / token / goalDraft / goalTouched / toast / editing / draft */
+// 位置化 hook 队列里几个容易写错的下标：tabName 之后只能追加，别再数 queue.length。
+export const deskTabNameSlot = 23
+export const deskTraceSlot = 21
+
 export const deskForm = { repo: '', intervalSec: '60', goal: '', labels: '', onlyAssigned: false, onlyNewComments: false, activeHours: '', isolated: false, workdir: '', createSessionId: 's1' }
 export const deskQueue = (snapshot, editing = null, draft = {}, tab = 'overview', search = '', glossary = false, update = null, tabName = '主理鱼') =>
   // 末尾依次是：update / checking（0.8.38 版本检查）、settingsSection / reasonFilter / badgeFilter、
@@ -302,7 +306,8 @@ export const deskQueue = (snapshot, editing = null, draft = {}, tab = 'overview'
   // 0.9.263 追加 traceResult（判定页内联追溯）—— 仍然只能在末尾追加
   // 0.9.271 追加 updateResult（界面内安装回执）—— 仍然只能在末尾追加
   // 0.10.13 追加 tabName（设置→来源的页签名称草稿）—— 只能追加在最后
-  [snapshot, tab, null, deskForm, '', '', false, [], editing, draft, search, glossary, update, false, 'source', null, null, false, null, '', '', null, null, tabName]
+  // 0.11.x 追加 GitHub App 三项（设置→凭证）—— 仍只能在末尾追加
+  [snapshot, tab, null, deskForm, '', '', false, [], editing, draft, search, glossary, update, false, 'source', null, null, false, null, '', '', null, null, tabName, '', '', '']
 
 export const watcher = (repo, extra = {}) => ({
   repo,

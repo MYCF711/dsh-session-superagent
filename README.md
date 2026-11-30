@@ -102,6 +102,30 @@ watch_start({ repo: "owner/name", onlyNewComments: true })
 
 开启后，push、改标签等非评论更新不会唤醒。GitHub 与 Gitee 都会同时检查 discussion 和 PR review comments，取两类里的最新时间推进水位；评论查询失败不会当成「无评论」，也不会推进水位，下一轮会重试。`priority.comments` 仍然只调整批内排序，不过滤条目。面板对应「只看新评论」Switch，可用 `watch_status` 或 `/state` 的 `filters.onlyNewComments` 自查。
 
+### 用 GitHub App 身份回写评论（可选）
+
+默认 `watch_ack({ comment: true })` 的评论挂在 `gh` 登录账号名下。想让评论显示为 `<app-slug>[bot]`：
+
+1. 在「设置 → 凭证」填 **App ID**、**Installation ID** 和**服务端可读的私钥文件绝对路径**。私钥内容不上传、不回显、不进日志；浏览器只看到「配到哪一步、缺哪一项」。私钥放在用户目录、权限 `600`（Windows 用 ACL 只留当前账户），不要放仓库目录或同步盘——权限过宽会被服务端直接拒绝并在 `watch_doctor` 里点名。
+2. 给这条守选评论身份（只影响 `watch_ack` 的 GitHub Issue 评论，标签仍由 `gh` 打）：
+
+```text
+watch_start({ repo: "owner/name", commentIdentity: "app" })
+```
+
+App 只需要目标仓库的 **Issues 读写**（不需要 PR、Contents 或组织权限）。没配置、被撤权、安装令牌换不到时会**当场失败并停下**，绝不回退到个人账号补发；队列里排着的 App 评论在身份改回 `gh` 或凭据更换后会拒绝发送，重新 ack 一次即可。
+
+### 过滤：谁提的、谁在评论
+
+三类名单可以同时用，用户名大小写不敏感、可带 `@`：
+
+- `allowAuthors`：只理这些创建者（白名单）；
+- `ignoreAuthors`：不要这些创建者（排除；同一个人同时出现在两个名单里时**排除优先**，和「排除标签」优先于「只处理标签」一致）；
+- `ignoreCommenters`：不要这些人的评论 —— 只在「只看新评论」判定时生效，不会过滤创建者，也不影响改标签等非评论更新。
+
+选了 App 评论身份时，该 App 自己的评论（含带 Outbox 标记的回评）会自动忽略，**同批或后续的人类评论仍会照常唤醒一次**。
+
+
 之后它会轮询；有动静时你会收到一条 `【主理鱼】owner/name 有 N 条新动态`。处理完：
 
 ```text
@@ -174,7 +198,7 @@ Gitee 没有 ETag，每轮会真读一次列表；私有仓库需要在面板里
 
 ## 验证
 
-当前共 1493 项单测；以下为 2.0.1 的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与 12 工具通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
+当前共 1540 项单测；以下为 2.0.1 的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与 12 工具通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
 
 ### 贡献归属门禁
 

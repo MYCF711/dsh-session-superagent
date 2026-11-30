@@ -81,3 +81,28 @@ test('comment:true 缺 note 时，在打标签或建标签之前就拒绝', asyn
     assert.equal(calls.length, 0, '参数错误时不能发生任何外部写操作或标签探测')
   })
 })
+
+test('长 note：评论正文完整，状态里只留 200 字副本；同前缀的两条长 note 不会撞 ack id', async () => {
+  await start.execute({ repo: 'gitee:acme/longnote' })
+  const long = 'A'.repeat(260) + '结束'
+  await withFakeGitee(async (calls) => {
+    await ack.execute({ repo: 'acme/longnote', number: 11, note: long, comment: true, format: 'json' })
+    const comment = calls.find((call) => call.method === 'POST' && call.url.includes('/issues/11/comments'))
+    assert.ok(comment, '必须真的发评论')
+    const body = String(comment.body.body)
+    assert.ok(body.startsWith(long), '评论正文必须完整（不能沿用 200 字截断）：实际 ' + body.length + ' 字符')
+    assert.ok(body.includes('<!-- dsh-outbox:'), '完整正文之后仍要带崩溃恢复 marker')
+  })
+  const state = JSON.parse(readFileSync(join(STATE_DIR, 'watchers.json'), 'utf8'))
+  assert.equal(state.watchers['gitee:acme/longnote#session-delivery'].acked['11'].note.length, 200,
+    '状态里「怎么处理的」仍是有界副本（acked 最多 20 条）')
+
+  // 幂等 id 用完整 note：同前缀、只在第 200 字之后不同的两条 note 必须各发一条。
+  await withFakeGitee(async (calls) => {
+    await ack.execute({ repo: 'acme/longnote', number: 12, note: 'B'.repeat(260) + '一', comment: true, format: 'json' })
+    await ack.execute({ repo: 'acme/longnote', number: 12, note: 'B'.repeat(260) + '二', comment: true, format: 'json' })
+    const comments = calls.filter((call) => call.method === 'POST' && call.url.includes('/issues/12/comments'))
+    assert.equal(comments.length, 2, '同前缀长 note 是两条不同的 ack，必须各发一条评论')
+  })
+})
+
