@@ -268,8 +268,15 @@ test('buildPrSearchQuery 带 repo 与 author:@me', async () => {
     'query{search(query:"repo:MYCF711/repo is:pr is:open author:@me",type:ISSUE,first:20)'
       + '{pageInfo{hasNextPage}'
       + 'nodes{... on PullRequest{number title isDraft headRefName headRepository{nameWithOwner}'
-      + ' baseRepository{nameWithOwner} comments(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login}'
-      + ' createdAt body}}}}}}',
+      + ' baseRepository{nameWithOwner}'
+      // headRefOid + commits(last:1)：sha 变化 + 作者，用于「对方推了新 commit」判定
+      // （只有 sha 会被我们自己的 push 触发自唤醒，必须带作者）。
+      + ' headRefOid commits(last:1){nodes{oid author{user{login}}}}'
+      + ' comments(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login}'
+      + ' createdAt body}}'
+      // reviews：Request changes / Approve 不产生 issue comment，必须单独查。
+      + ' reviews(last:20){pageInfo{hasPreviousPage} nodes{databaseId state submittedAt'
+      + ' author{login} comments{totalCount}}}}}}}',
     '查询串与实测形状不一致：' + q,
   )
   // first 默认 20（搜索页一次够用），传了就用传的

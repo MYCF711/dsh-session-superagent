@@ -19,7 +19,7 @@ const matrix = readFileSync(join(ROOT, 'docs', '规则对照表.md'), 'utf8')
 const PROMISES = [
   { test: /Idempotent/i, key: '幂等', why: '重复调用是更新而不是新建' },
   { test: /Read-only/i, key: '只读', why: '不改任何状态' },
-  { test: /never wake|will never/i, key: '不再叫醒', why: 'ack 过的不再叫醒' },
+  { test: /never wake|will never/i, key: '不再叫醒', why: 'ack 过的同一版本不再叫醒（之后的新动态仍会叫醒）' },
   { test: /never returned/i, key: '不回显', why: '凭证永不回显' },
   { test: /Default interval/i, key: '默认间隔', why: '默认间隔 60 秒' },
 ]

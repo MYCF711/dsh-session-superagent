@@ -9,7 +9,8 @@
 工具描述里有 5 类承诺：
 ```
 watch_start  Idempotent per (repo, session)   Default interval 60 s
-watch_ack    … so the same item will never wake this session again
+watch_ack    … so **this version** will never wake this session again（2.0.4 起：只结算当前版本，
+             之后对方的新留言 / 重开 / 改内容仍会唤醒 —— 描述里写了这半句，否则就是过度承诺）
 github       credential … never returned
 watch_*      Read-only — changes nothing
 ```
