@@ -18,7 +18,8 @@
   `fresh`；若早退连它一起留下，v1→v2 迁移出的「已 ack + 待投递」行就会**每轮 fresh、永不收敛**
   （`delivered` 永不写、`retries` 恒 0、连 `maxRetries` 都拦不住），症状与用户报的一模一样。
   既有测试的盲区：那条「同轮 deliver 与 legacy observe 合并后不得同时 undelivered」的 fixture
-  没有 `handled`，正好绕开早退分支 —— 已补「带 handled 的同一行」用例两条。
+  没有 `handled`，正好绕开早退分支 —— 已补 3 条守卫（2 条状态房：带 `handled` 的同一行、
+  `migrateV1Watermark` 直接产出的组合；1 条决策房端到端：投递后必须从 fresh 收敛成 handled）。
 - ⚠️ **准确表述**：`cursor` 只是**部分语义**的哈希（title / body / state / state_reason / author /
   assignees / labels（排除 ack 标签）/ **comments 计数** / draft / pr），**不覆盖**评论正文被编辑或删除
   （计数不变）、`updated_at`、milestone、reactions、locked、issue type 等。所以本判据的含义是
@@ -36,21 +37,29 @@
 - ⚠️ **行为变更（刻意）**：`ack 的 cursor ≠ 轮询的 cursor` 时，从「handled（静默）」改为「retry（叫醒）」。
   取向：**宁可多叫醒一次，也不要因口径不一致而永久静默。**
 - ⚠️ **已知问题（已知会多叫醒一次的口径不一致路径，未在本版收敛——另开议题）**：
-  1. `watch_ack` 传入的 `label` 与守的 `ackLabel` 不一致（手动指定了别的标签）；
-  2. `ackLabel` 在守的生命周期内被改写（换标签后旧 ack 与新一轮的 cursor 口径不同）；
+  1. `watch_ack` 传入的 `label` 与守的 `ackLabel` 不一致（手动指定了别的标签）。
+     **怎么核对**：`watch_status` 里看该守的 `ackLabel` 与 `lastAcked.label` 是否相同。
+  2. `ackLabel` 在守的生命周期内被改写（换标签后旧 ack 与新一轮的 cursor 口径不同）。
+     **怎么核对**：同一界面上「回执」标签是否被改过；面板里该条 `lastAcked.at` 早于改标签时间。
   3. `onlyNewComments` 模式下轮询用 `c:` 口径、而 `watch_ack` 写的是 `h:`（`issueCursor()`）口径，
      两者永不相等 ⇒ handled 判定落空。**实测该模式的净效果是「不额外唤醒」而不是「多叫一次」**：
      `lib/index.js` 的 `allowRetry: !onlyNewComments` 让该模式只把 `fresh` 送去投递，判成
      `waiting`/`retry`/`exhausted` 的条目都不会发出 —— 表现是水位显示与决策不一致（面板可能显示
      「等待/重试」但实际没唤醒），新评论来了仍会因 `c:` 哈希变化而正常唤醒。
+     **怎么核对**：该守的 `filters.onlyNewComments` 为真，且 `watch_trace` 里 seen 水位以 `c:` 开头。
   前两条会让「已 ack」判定落空一次 ⇒ 用户可能看到**一次多余唤醒**；第三条不额外唤醒，只让水位显示
-  与决策不一致。**这都是预期行为**，不是回归；若真机上遇到，先核对这三条再怀疑新问题。
-- Tests：全量 **1526 passed**（`origin/main` 基线 1519 → 1526，**新增 7 条**）。七条分三类：
-  · 4 条主体守卫 —— 同 cursor 判 handled / cursor 变仍唤醒 / 从未 ack 不受影响 / **ack 的是 A 而新版本 B
-    已投递未 ack ⇒ current=B 必须是 retry/waiting，不得 handled**（最后这条是对抗审计指出的缺口，
-    曾让一个错误实现通过全部用例）；
-  · 3 条 `handled + undelivered` 收敛守卫（本轮修硬伤时补，见上）。
-  变异 3 条各自身独立变红（round 比较回退 / `deliver` 早退不清 `undelivered` / `handle` 不收敛 delivered）。
+  与决策不一致。**这都是预期行为**，不是回归；若真机上遇到，先按上面的核对方法排掉这三条再怀疑新问题。
+- Tests：全量 **1527 passed**（`origin/main` 基线 1519 → 1527，**新增 8 条**）。八条分三类：
+  · 4 条主体守卫（新增）—— 同 cursor 重复投递仍是 handled / **ack 的是 A 而新版本 B 已投递未 ack
+    ⇒ current=B 必须是 retry/waiting，不得 handled**（这条是对抗审计指出的缺口，曾让一个错误实现
+    通过全部用例）/ `deliver` 对已 ack 同 cursor 不记重复投递 / `handle` 收敛同 cursor 的 `delivered`；
+  · 3 条 `handled + undelivered` 收敛守卫（本轮修硬伤时补，见上）；
+  · 1 条「cursor 已知盲区」事实锁定（`test/data-provider.test.mjs`）：评论正文编辑 / 计数碰撞 /
+    标题改回都会哈希回旧值 —— 把上面「准确表述」那段的边界钉成断言，改语义时必须同步改文档。
+  另注：「cursor 变仍唤醒」「从未 ack 不受影响」两条是**既有**用例（`test/watermark-decision.test.mjs`
+  的基线用例），本版没动它们，只是继续覆盖这两条行为。
+  变异 3 条各自独立变红：① round 比较回退成 `handled.round >= delivered.round`；
+  ② `deliver` 早退不清 `undelivered`；③ `handle` 不收敛同 cursor 的 `delivered`。
 
 ## [2.0.5] - 2026-12-01
 

@@ -60,6 +60,26 @@ test('数据源房：语义 cursor 稳定、排除 ack 标签、真实内容变�
   assert.notEqual(issueCursor(base), issueCursor({ ...base, body: 'edited' }))
 })
 
+test('数据源房：cursor 不覆盖「评论正文被编辑」与「计数碰撞」——把已知盲区钉成事实（PR #85）', () => {
+  // 这条不是「期望的行为」，而是**已知边界的事实锁定**：CHANGELOG 2.0.6 的「准确表述」段说
+  // 「cursor 不覆盖评论正文编辑」，如果哪天有人把评论正文纳入 issueCursor，这条会红 ——
+  // 那时应当同步更新 CHANGELOG，而不是让文档悄悄失真。
+  const base = { ...sample, body: 'body', user: { login: 'a' }, comments: 3 }
+  // ① 评论正文被编辑（计数不变）⇒ cursor 逐字节相同（所以「同 cursor = 已处置」不等于「内容没变」）
+  assert.equal(issueCursor(base), issueCursor({ ...base, comments: 3, commentBodies: ['完全不同的正文'] }),
+    '评论正文不在语义里：计数不变时 cursor 必须相同（已知边界，见 CHANGELOG 2.0.6）')
+  // ② 计数碰撞：删 1 条再来 1 条新评论，计数回到 3 ⇒ 与 ack 时指纹相同 ⇒ 新评论会被判「已处置」
+  const acked = { ...base, comments: 3 }
+  const afterDelete = { ...base, comments: 2 }
+  const afterNewComment = { ...base, comments: 3 }
+  assert.notEqual(issueCursor(acked), issueCursor(afterDelete), '计数变化会改指纹（删评论能被发现）')
+  assert.equal(issueCursor(acked), issueCursor(afterNewComment),
+    '★ 计数碰撞：3 → 2 → 3 时指纹回到原值，新评论无法被识别（已知盲区，根治需把评论 id 集纳入语义）')
+  // ③ 标题改了又改回 —— 同样回到原指纹
+  assert.equal(issueCursor(base), issueCursor({ ...base, title: String(base.title || '') }),
+    '标题回到原值 ⇒ 指纹回到原值（A→B→A 会静默）')
+})
+
 test('数据源房：GitHub list 复用 --include/ETag，CRLF 正文解析与截断标记', async () => {
   const calls = []
   const body = JSON.stringify([sample])
