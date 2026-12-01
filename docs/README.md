@@ -16,6 +16,7 @@
 | [official-decomp/](official-decomp/01-structure-tree.md) | **完整官方结构树**：运行时/事件源/面板/提示词运维逐文件解构，以及已落地与待吸收清单 |
 | [ui-decomp/](ui-decomp/03-gap-map.md) | **UI 复用主任务**：DSH 主库素材、superagent 控件、逐页差距、宿主原语 smoke 与实施回写 |
 | [competitive-analysis](competitive-analysis.md) | 想知道和 Sweep / CodeRabbit 这类工具的差别 |
+| [市场摸底与官方达成度](市场摸底与官方达成度.md) | DSH 插件市场 19 个 superagent 类插件全景、我们 vs 官方九段链路的实测达成度、四个该抄的功能 |
 | [deepseek-papers](deepseek-papers.md) | 想知道设计取舍背后的研究依据 |
 | [真机验证清单](真机验证清单.md) | 重启后三条命令 + 三个动作，5 分钟确认新代码在跑 |
 | [首次唤醒走查](首次唤醒走查.md) | 新客户照着走一遍：7 步 + 每步该看到什么 |
