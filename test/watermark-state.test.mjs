@@ -178,3 +178,19 @@ test('状态房：随机事件序列满足行轮次与合并不变式', () => {
     }
   }
 })
+
+test('状态房：已 ack 的 cursor 不再记录重复投递（自唤醒的写入端防线）', () => {
+  let state = observe(createWatermarkState(), 'issue:7', 'C', { round: 1 })
+  state = deliver(state, 'issue:7', 'C', { round: 2, at: AT })
+  state = handle(state, 'issue:7', 'C', { round: 3, at: AT })
+  const before = JSON.stringify(state.obs['issue:7'])
+  const after = deliver(state, 'issue:7', 'C', { round: 4, at: AT })
+  assert.equal(JSON.stringify(after.obs['issue:7']), before, '★ 同 cursor 的重复投递必须被丢弃，不得把 delivered.round 顶高')
+})
+
+test('状态房：ack 时把指向同一 cursor 的 delivered 收敛掉', () => {
+  let state = observe(createWatermarkState(), 'issue:7', 'C', { round: 1 })
+  state = deliver(state, 'issue:7', 'C', { round: 2, at: AT })
+  state = handle(state, 'issue:7', 'C', { round: 3, at: AT })
+  assert.equal(state.obs['issue:7'].delivered, undefined, '★ 已处置的同版本不得再留「已投递未处置」')
+})

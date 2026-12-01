@@ -2,6 +2,35 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.6] - 2026-12-01
+
+- **已 ack 的同一 cursor 不再唤醒（修「自己叫醒自己」的无限唤醒）**。真机（2026-12-01）：同一个 issue
+  内容一字未变却被每 10~20 分钟唤醒一次，连续 6 次。状态里是 `handled = {cursor: C, round: 130}` /
+  `delivered = {cursor: C, round: 131}` —— `handled.round` 比 `delivered.round` **小**（ack 之后又对同一
+  版本投递了一次），旧判据 `handled.round >= delivered.round` 为假 ⇒ 落进「delivered 命中但要 retry」
+  ⇒ 冷却过后每轮再唤醒，而每次唤醒又把 `delivered.round` 顶高 ⇒ **永远追不上**；且唤醒失败/忙时为
+  `advanceWatermark:false` 不写 delivered，`retries` 不增长，连 `maxRetries` 都拦不住。
+  现在：决策端 `handled && same(current, handled.cursor)` ⇒ handled（治愈历史脏行）；写入端
+  `deliver()` 丢弃对已 ack 同 cursor 版本的重复投递、`handle()` 收敛同 cursor 的 `delivered`
+  （不再产生新的脏状态）。
+- ⚠️ **准确表述**：`cursor` 只是**部分语义**的哈希（title / body / state / state_reason / author /
+  assignees / labels（排除 ack 标签）/ **comments 计数** / draft / pr），**不覆盖**评论正文被编辑或删除
+  （计数不变）、`updated_at`、milestone、reactions、locked、issue type 等。所以本判据的含义是
+  「**这个版本已被处置过**」，而**不是**「内容一定没变」。代价：ack 之后对方**只编辑已有评论**不会被
+  发现（修前也只是靠 retry 噪音反复重叫，并非真的检测到了变化）。要覆盖评论编辑应单独立项
+  （把评论正文纳入 `issueCursor()`，或用只拉评论的 `onlyNewComments` 模式），不混在本改动里。
+- ⚠️ **行为变更（刻意）**：`ack 的 cursor ≠ 轮询的 cursor` 时，从「handled（静默）」改为「retry（叫醒）」。
+  取向：**宁可多叫醒一次，也不要因口径不一致而永久静默。**
+- ⚠️ **已知问题（已知会多叫醒一次的口径不一致路径，未在本版收敛——另开议题）**：
+  1. `watch_ack` 传入的 `label` 与守的 `ackLabel` 不一致（手动指定了别的标签）；
+  2. `ackLabel` 在守的生命周期内被改写（换标签后旧 ack 与新一轮的 cursor 口径不同）；
+  3. `onlyNewComments` 模式下 cursor 带 `c:` 前缀，与普通模式的 cursor 不可直接比较。
+  以上三条都会让「已 ack」判定落空一次 ⇒ 用户可能看到一次多余唤醒。**这是预期行为**，
+  不是回归；若真机上遇到，先核对这三条再怀疑新问题。
+- Tests：全量 **1522 passed**（基线 1519 → 1522，+4 条守卫；另含文档数字同步）。新增 4 条守卫（含对抗
+  审计指出的缺口：ack 的是 A、新版本 B 已投递未 ack ⇒ current=B 必须是 retry/waiting，**不得** handled
+  —— 该缺口曾让一个错误实现通过全部用例）；变异 3 条各自独立变红。
+
 ## [2.0.5] - 2026-12-01
 
 - **修 2.0.4 线上回归**：PR 守的 GraphQL 查询把 commit 字段层级写错（`commits.nodes{oid author}` → `commits.nodes{commit{oid author{user{login}}}}`），GitHub 整条查询报 `Field 'oid' doesn't exist on type 'PullRequestCommit'`，导致「监控对外 PR」每轮失败、进入退避停摆（真机连续失败 12 次）。
