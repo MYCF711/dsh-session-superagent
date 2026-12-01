@@ -131,7 +131,7 @@ function prNode(row) {
     headRepository: { nameWithOwner: row.headRepo || 'fork/r' },
     baseRepository: { nameWithOwner: row.baseRepo || 'o/r' },
     headRefOid: row.headOid || '',
-    commits: { nodes: row.headOid ? [{ oid: row.headOid, author: { user: { login: row.headAuthor || '' } } }] : [] },
+    commits: { nodes: row.headOid ? [{ commit: { oid: row.headOid, author: { user: { login: row.headAuthor || '' } } } }] : [] },
     comments: {
       nodes: (row.comments || []).map((c) => ({
         databaseId: c.id, author: { login: c.author }, createdAt: c.createdAt, body: c.body,

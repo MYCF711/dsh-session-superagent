@@ -161,7 +161,7 @@ query {
         headRepository { nameWithOwner }
         baseRepository { nameWithOwner }
         headRefOid
-        commits(last: 1) { nodes { oid author { user { login } } } }
+        commits(last: 1) { nodes { commit { oid author { user { login } } } } }
         comments(last: 100) {
           pageInfo { hasPreviousPage }
           nodes { databaseId author { login } createdAt body }
@@ -180,6 +180,9 @@ query {
 - **必须用 `databaseId`**（`id` 是 base64 node id，不能做数值比较）
 - `viewerDidAuthor` 可作辅助判定，但主判定用 `author.login !== self`
 - **`commits(last:1)` 的 `author.user.login`** 是 commit 作者判定；`headRefOid` 兜底拿 sha。
+  ⚠️ 节点类型是 `PullRequestCommit`，`oid` / `author` 在它的 **`commit` 子对象**（`Commit`）上 ——
+  写成 `nodes{oid ...}` 会让 GitHub 整条查询报错（2026-12-01 线上事故：PR 守每轮失败、面板显示
+  「轮询失败」）。这一条**必须**用真实 `gh api graphql` 验一次，本地 fixture 挡不住。
 - **`reviews` 不取 body**：review 正文足以把一次搜索查询撑到几 MB，而正文只在真要改的时候才有用，
   那时会话自己去 PR 页看；这里只留 `totalCount` 让唤醒消息能说「有 N 条行内评论」。
 - 配额：HTTP 仍是**每轮 1 次请求**，但 GraphQL 的**计点**比改动前高：点数按「每个 connection

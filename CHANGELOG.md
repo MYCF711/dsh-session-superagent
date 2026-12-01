@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **PR 守的 GraphQL 查询把 commit 的字段层级写错了，导致每轮轮询都失败**（2.0.4 引入的线上回归）。
+  `PullRequest.commits` 连的是 `PullRequestCommitConnection`，节点类型 `PullRequestCommit` 上**没有**
+  `oid` / `author` —— 它们在节点的 `commit` 子对象（`Commit`）里。第一版写成
+  `commits(last:1){nodes{oid author{...}}}`，GitHub 直接整条查询报
+  `Field 'oid' doesn't exist on type 'PullRequestCommit'`，于是 PR 守每轮都失败、面板显示
+  「pr poll: gh: Field 'oid' doesn't exist…」并进入退避（真机：连续失败 12 次、退避 2528s）。
+  现在改成 `nodes{commit{oid author{user{login}}}}`，解析也从 `nodes[0].commit` 取。
+  **测试 fixture 换成真实响应形状**，并加反向用例：把 `oid` 挂回节点上必须读不出（退 `headRefOid`、
+  作者判成「认不出」）。⚠️ 教训：本地 fixture 是照着**想象的 schema** 写的，全量测试全绿也挡不住；
+  凡改 GraphQL 字段，必须用真实 `gh api graphql` 跑一次才算验过。
+
 ## [2.0.4] - 2026-12-01
 
 ### Fixed
