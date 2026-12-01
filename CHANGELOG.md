@@ -2,6 +2,11 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.5] - 2026-12-01
+
+- **修 2.0.4 线上回归**：PR 守的 GraphQL 查询把 commit 字段层级写错（`commits.nodes{oid author}` → `commits.nodes{commit{oid author{user{login}}}}`），GitHub 整条查询报 `Field 'oid' doesn't exist on type 'PullRequestCommit'`，导致「监控对外 PR」每轮失败、进入退避停摆（真机连续失败 12 次）。
+- 解析侧同步从 `nodes[0].commit` 取值，`headRefOid` 仍作兜底；fixture 改为真实 API 响应形状，新增反向断言（把 `oid` 挂回节点必须读不出）。
+
 ## [Unreleased]
 
 ### Fixed
