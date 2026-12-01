@@ -13,23 +13,44 @@
   现在：决策端 `handled && same(current, handled.cursor)` ⇒ handled（治愈历史脏行）；写入端
   `deliver()` 丢弃对已 ack 同 cursor 版本的重复投递、`handle()` 收敛同 cursor 的 `delivered`
   （不再产生新的脏状态）。
+  **写入端早退必须同时清掉 `undelivered`**（对抗审计打穿的硬伤，差点把同一个 bug 换个入口带回来）：
+  `undelivered` 是决策端的「必唤醒」标记，`decideWatermark` 在 handled 判定**之前**就把它归进
+  `fresh`；若早退连它一起留下，v1→v2 迁移出的「已 ack + 待投递」行就会**每轮 fresh、永不收敛**
+  （`delivered` 永不写、`retries` 恒 0、连 `maxRetries` 都拦不住），症状与用户报的一模一样。
+  既有测试的盲区：那条「同轮 deliver 与 legacy observe 合并后不得同时 undelivered」的 fixture
+  没有 `handled`，正好绕开早退分支 —— 已补「带 handled 的同一行」用例两条。
 - ⚠️ **准确表述**：`cursor` 只是**部分语义**的哈希（title / body / state / state_reason / author /
   assignees / labels（排除 ack 标签）/ **comments 计数** / draft / pr），**不覆盖**评论正文被编辑或删除
   （计数不变）、`updated_at`、milestone、reactions、locked、issue type 等。所以本判据的含义是
   「**这个版本已被处置过**」，而**不是**「内容一定没变」。代价：ack 之后对方**只编辑已有评论**不会被
   发现（修前也只是靠 retry 噪音反复重叫，并非真的检测到了变化）。要覆盖评论编辑应单独立项
   （把评论正文纳入 `issueCursor()`，或用只拉评论的 `onlyNewComments` 模式），不混在本改动里。
+- ⚠️ **指纹碰撞（已知，比上面那条更隐蔽）**：`handled.cursor` 是**整条 issue 的内容指纹**，所以
+  「新的内容恰好哈希回旧值」也会被判成已处置而**永久静默**。两个真实可命中的形状：
+  1. **评论计数先减后增**：ack 时 3 条 → 有人删 1 条（计数 2，唤醒一次）→ 又来 1 条**新**评论
+     （计数回到 3）⇒ 指纹与 ack 时**逐字节相同** ⇒ 新评论被吞。
+  2. **标题改了又改回**：A → B（唤醒）→ A ⇒ 指纹回到 A ⇒ 判已处置。
+  修前这两条会靠 retry 噪音「碰巧」再叫一次（并非真的检测到变化），现在会安静。
+  **根治需要把评论 id 集（而不只是计数）纳入 `issueCursor()`，或用只拉评论的 `onlyNewComments`** ——
+  单独立项，不在本版。已知会吞内容，故明确记在这里。
 - ⚠️ **行为变更（刻意）**：`ack 的 cursor ≠ 轮询的 cursor` 时，从「handled（静默）」改为「retry（叫醒）」。
   取向：**宁可多叫醒一次，也不要因口径不一致而永久静默。**
 - ⚠️ **已知问题（已知会多叫醒一次的口径不一致路径，未在本版收敛——另开议题）**：
   1. `watch_ack` 传入的 `label` 与守的 `ackLabel` 不一致（手动指定了别的标签）；
   2. `ackLabel` 在守的生命周期内被改写（换标签后旧 ack 与新一轮的 cursor 口径不同）；
-  3. `onlyNewComments` 模式下 cursor 带 `c:` 前缀，与普通模式的 cursor 不可直接比较。
-  以上三条都会让「已 ack」判定落空一次 ⇒ 用户可能看到一次多余唤醒。**这是预期行为**，
-  不是回归；若真机上遇到，先核对这三条再怀疑新问题。
-- Tests：全量 **1523 passed**（`origin/main` 基线 1519 → 1523，+4 条守卫）。新增 4 条守卫（含对抗
-  审计指出的缺口：ack 的是 A、新版本 B 已投递未 ack ⇒ current=B 必须是 retry/waiting，**不得** handled
-  —— 该缺口曾让一个错误实现通过全部用例）；变异 3 条各自独立变红。
+  3. `onlyNewComments` 模式下轮询用 `c:` 口径、而 `watch_ack` 写的是 `h:`（`issueCursor()`）口径，
+     两者永不相等 ⇒ handled 判定落空。**实测该模式的净效果是「不额外唤醒」而不是「多叫一次」**：
+     `lib/index.js` 的 `allowRetry: !onlyNewComments` 让该模式只把 `fresh` 送去投递，判成
+     `waiting`/`retry`/`exhausted` 的条目都不会发出 —— 表现是水位显示与决策不一致（面板可能显示
+     「等待/重试」但实际没唤醒），新评论来了仍会因 `c:` 哈希变化而正常唤醒。
+  前两条会让「已 ack」判定落空一次 ⇒ 用户可能看到**一次多余唤醒**；第三条不额外唤醒，只让水位显示
+  与决策不一致。**这都是预期行为**，不是回归；若真机上遇到，先核对这三条再怀疑新问题。
+- Tests：全量 **1526 passed**（`origin/main` 基线 1519 → 1526，**新增 7 条**）。七条分三类：
+  · 4 条主体守卫 —— 同 cursor 判 handled / cursor 变仍唤醒 / 从未 ack 不受影响 / **ack 的是 A 而新版本 B
+    已投递未 ack ⇒ current=B 必须是 retry/waiting，不得 handled**（最后这条是对抗审计指出的缺口，
+    曾让一个错误实现通过全部用例）；
+  · 3 条 `handled + undelivered` 收敛守卫（本轮修硬伤时补，见上）。
+  变异 3 条各自身独立变红（round 比较回退 / `deliver` 早退不清 `undelivered` / `handle` 不收敛 delivered）。
 
 ## [2.0.5] - 2026-12-01
 

@@ -184,3 +184,25 @@ test('决策房：支持数据源注入 cursor 比较器', () => {
   })
   assert.deepEqual(keys(out.unchanged), ['issue:1'])
 })
+
+test('决策房 + 状态房：legacy 行 handled+undelivered 必须收敛成 handled，不能每轮 fresh（对抗审计打穿的硬伤）', () => {
+  // 端到端复现审计的探针：这一行「已 ack 过」同时「待投递」（v1→v2 迁移的产物）。
+  // 修复前：决策端因为 undelivered 永远判 fresh，写入端 `handled.cursor === position` 又永远早退
+  // ⇒ delivered 永不写、retries 恒 0 ⇒ 每轮唤醒、永不收敛。
+  let state = observe(createWatermarkState(), 'issue:7', 'C', { round: 1 })
+  state = handle(state, 'issue:7', 'C', { round: 2, at: AT })
+  state = { ...state, obs: { ...state.obs, 'issue:7': { ...state.obs['issue:7'], undelivered: true } } }
+
+  // 第一轮：undelivered 让决策端判 fresh（这是对的 —— 迁移遗留确实要投递一次）
+  const first = decideWatermark({ items: [rec('issue:7', 'C')], obs: state.obs, now: NOW })
+  assert.deepEqual(keys(first.fresh), ['issue:7'], '第一轮应当 fresh（待投递标记还在）')
+
+  // 投递成功 → 写入端必须清掉 undelivered
+  state = deliver(state, 'issue:7', 'C', { round: 3, at: AT })
+  assert.equal(state.obs['issue:7'].undelivered, undefined, '★ 投递后必须清掉 undelivered，否则永久 fresh')
+
+  // 第二轮：必须收敛为 handled，不再唤醒
+  const second = decideWatermark({ items: [rec('issue:7', 'C')], obs: state.obs, now: NOW + 11 * 60_000, maxRetries: 1 })
+  assert.equal(second.fresh.length, 0, '★ 第二轮不得再 fresh（连 maxRetries=1 都拦不住的病根在这里）')
+  assert.deepEqual(keys(second.handled), ['issue:7'], '★ 第二轮必须是 handled')
+})
