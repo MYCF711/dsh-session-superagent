@@ -271,7 +271,9 @@ test('buildPrSearchQuery 带 repo 与 author:@me', async () => {
       + ' baseRepository{nameWithOwner}'
       // headRefOid + commits(last:1)：sha 变化 + 作者，用于「对方推了新 commit」判定
       // （只有 sha 会被我们自己的 push 触发自唤醒，必须带作者）。
-      + ' headRefOid commits(last:1){nodes{oid author{user{login}}}}'
+      // ⚠️ oid / author 在 `commit` 子对象里：PullRequestCommit 节点上没有这两个字段，
+      // 写错会让 GitHub 整条查询报错（2026-12-01 线上事故）。
+      + ' headRefOid commits(last:1){nodes{commit{oid author{user{login}}}}}'
       + ' comments(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login}'
       + ' createdAt body}}'
       // reviews：Request changes / Approve 不产生 issue comment，必须单独查。
@@ -328,6 +330,42 @@ test('parsePrSearch 解析真实返回形状', async () => {
   assert.equal(out.prs[0].comments[0].author, 'MYCF711')
   assert.equal(out.prs[0].comments[0].createdAt, '2026-11-13T03:46:07Z')
   assert.equal(out.prs[0].comments[0].body, 'ok')
+})
+
+test('parsePrSearch 读真实 commits 形状：oid / 作者在 nodes[0].commit 里（2026-12-01 线上事故回归）', async () => {
+  const { parsePrSearch, buildPrSearchQuery } = await import('../lib/gh-format.js')
+  // 真实响应：`gh api graphql -f query="$(buildPrSearchQuery …)"` 在 PR #85 上的返回片段。
+  // 当时的 bug 是把 oid / author 直接挂在 PullRequestCommit 上，GitHub 报
+  // 「Field 'oid' doesn't exist on type 'PullRequestCommit'」—— 整条查询失败、PR 守每轮都红、
+  // 面板显示「轮询失败」。本地 fixture 照着想当然的形状写，所以测试全绿也没挡住。
+  const live = JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [{
+    number: 85,
+    title: 'fix(watch): 已 ack 的同一 cursor 不再唤醒',
+    isDraft: false,
+    headRefName: 'fix/wake-self-echo',
+    headRepository: { nameWithOwner: 'iJetLi/dsh-session-superagent' },
+    baseRepository: { nameWithOwner: 'MYCF711/dsh-session-superagent' },
+    headRefOid: '51bac5713ee77dd20f2fe5a8bb3577b1b56f9c20',
+    commits: { nodes: [{ commit: { oid: '51bac5713ee77dd20f2fe5a8bb3577b1b56f9c20', author: { user: { login: 'iJetLi' } } } }] },
+    comments: { pageInfo: { hasPreviousPage: false }, nodes: [] },
+    reviews: { pageInfo: { hasPreviousPage: false }, nodes: [] },
+  }] } } })
+  const out = parsePrSearch(live)
+  assert.equal(out.ok, true, JSON.stringify(out))
+  assert.equal(out.prs[0].headOid, '51bac5713ee77dd20f2fe5a8bb3577b1b56f9c20')
+  assert.equal(out.prs[0].headAuthor, 'iJetLi', '作者在 commit.author.user.login 上')
+
+  // 反向：把 oid / author 挂在节点上（线上踩的错形状）必须读不出 —— 不能靠猜字段位置，
+  // 只能退回 headRefOid，并把作者判成「认不出」（该通道保守关闭）。
+  const wrong = JSON.parse(live)
+  wrong.data.search.nodes[0].commits = { nodes: [{ oid: 'deadbeef', author: { user: { login: 'alice' } } }] }
+  const bad = parsePrSearch(JSON.stringify(wrong))
+  assert.equal(bad.prs[0].headOid, '51bac5713ee77dd20f2fe5a8bb3577b1b56f9c20', '退回 headRefOid，不读节点上的 oid')
+  assert.equal(bad.prs[0].headAuthor, '', '节点上没有 author → 认不出作者')
+
+  // 查询串本身也要把 commit 包一层（这条断言是给「改查询的人」的）
+  const q = buildPrSearchQuery({ base: 'X/Y' })
+  assert.ok(q.includes('commits(last:1){nodes{commit{oid author{user{login}}}}}'), '查询串形状不对：' + q)
 })
 
 test('parsePrSearch 坏 JSON 返回 ok:false', async () => {
