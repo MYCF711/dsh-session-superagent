@@ -1515,6 +1515,21 @@ test('老宿主缺 Button/Modal/Toast 时保留完整本地 fallback，确认仍
   }
 })
 
+test('会话右栏不渲染分区页签（真机宿主 SegmentedTabs 存在时也必须隐藏）', () => {
+  // 回归：hidden 曾经只在宿主分支之后生效。真机 hostSegmentedTabs 存在时 SegTabs 直接
+  // return 官方组件，宿主不认 hidden，于是 314px 右栏照旧顶出五页签。
+  const client = loadClient({ primitives: HOST })
+  const session = nodesOf(client, deskQueue(snapshot()), { sessionId: 'session-a' })
+  assert.equal(session.filter((node) => node.type === HOST.SegmentedTabs).length, 0,
+    '会话右栏不得渲染官方 SegmentedTabs')
+  assert.equal(session.filter((node) => node.props?.role === 'tablist').length, 0,
+    '会话右栏不得渲染本地 tablist')
+  // 左栏全局页必须照旧保留，别为了隐藏右栏把全局也弄没。
+  const global = nodesOf(client, deskQueue(snapshot()))
+  assert.equal(global.filter((node) => node.type === HOST.SegmentedTabs).length, 1,
+    '全局中枢必须保留唯一官方 SegmentedTabs')
+})
+
 test('SegTabs 官方委托：四项 items 带稳定 id/panelId，当前 panel 唯一且反向关联', () => {
   const client = loadClient({ primitives: HOST })
   for (const [value] of MAIN_TABS) {

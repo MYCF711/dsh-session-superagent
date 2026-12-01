@@ -2,6 +2,12 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.7] - 2026-12-02
+
+- **修会话右栏五页签仍在**：`hidden` 判断写在 `hostSegmentedTabs` 提前 return 之后，真机宿主提供 `SegmentedTabs` 时 `SegTabs` 直接返回官方组件、宿主不认 `hidden`，于是右栏照旧顶出「总览/判定/触发/设置/房间」。提到最前短路；补一条用宿主 `SegmentedTabs` 夹具的回归（含「全局必须保留」反向断言）。
+- **最窄状态适配**：会话右栏左右内边距从 `clamp(24px,4vw,48px)` 收到 12px（331px 宽度下内容从 283px 增到 307px），列表与行内边距同步收紧、动作按钮允许换行。实测 331px 无横向溢出。
+- **右栏引导不再指向不可达页签**：会话作用域没有页签，「在『触发』页勾上『仅观察』」改为可行说法，避免引导失效。
+
 ## [Unreleased]
 
 ### Fixed
