@@ -2,6 +2,81 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **ack 之后我们自己又回评，仍会把自己叫醒**（2.0.6 没覆盖到的那一半）。现场（2026-12-01 用户报
+  「我们还是会被自己的评论唤醒」）：处理完一个 issue 的动作是「回评 + 打标签」，如果顺序是
+  **先** `watch_ack` **再**把结论回写到 issue（或反过来再补一句说明），评论数会 2 → 3，而
+  `issueCursor()` 的语义指纹**包含 comments 计数** ⇒ 指纹变 ⇒ `handled.cursor ≠ 当前 cursor`
+  ⇒ 决策房判 fresh ⇒ **立刻叫醒自己**；醒来再看、再评论，计数又 +1 ⇒ 每轮自唤醒。
+  2.0.6 修的是「同一 cursor 反复唤醒」，挡不住「cursor 确实变了、但我们自己没动内容」。
+  现在判定前加一道**自我回显守卫**：对「已 ack 且 cursor 与 handled 不同」的条目拉一次最后评论，
+  **最后一条的作者是本人 ⇒ 把本轮内存里的 cursor 拉回 `handled.cursor`**，决策房判 handled、不唤醒。
+  反向守卫三条：最后一条是对方 ⇒ 照常唤醒；查不到评论（权限/网络/探测失败）⇒ 保持唤醒
+  （宁可多叫一次，不静默）；没有 `handled`（还没 ack）⇒ 不进守卫。
+  实现只改本轮内存、**不写水位状态**，每轮最多一次批量查询；出问题时没有「状态被改坏」的次生故障。
+
+## [2.0.6] - 2026-12-01
+
+- **已 ack 的同一 cursor 不再唤醒（修「自己叫醒自己」的无限唤醒）**。真机（2026-12-01）：同一个 issue
+  内容一字未变却被每 10~20 分钟唤醒一次，连续 6 次。状态里是 `handled = {cursor: C, round: 130}` /
+  `delivered = {cursor: C, round: 131}` —— `handled.round` 比 `delivered.round` **小**（ack 之后又对同一
+  版本投递了一次），旧判据 `handled.round >= delivered.round` 为假 ⇒ 落进「delivered 命中但要 retry」
+  ⇒ 冷却过后每轮再唤醒，而每次唤醒又把 `delivered.round` 顶高 ⇒ **永远追不上**；且唤醒失败/忙时为
+  `advanceWatermark:false` 不写 delivered，`retries` 不增长，连 `maxRetries` 都拦不住。
+  现在：决策端 `handled && same(current, handled.cursor)` ⇒ handled（治愈历史脏行）；写入端
+  `deliver()` 丢弃对已 ack 同 cursor 版本的重复投递、`handle()` 收敛同 cursor 的 `delivered`
+  （不再产生新的脏状态）。
+  **写入端早退必须同时清掉 `undelivered`**（对抗审计打穿的硬伤，差点把同一个 bug 换个入口带回来）：
+  `undelivered` 是决策端的「必唤醒」标记，`decideWatermark` 在 handled 判定**之前**就把它归进
+  `fresh`；若早退连它一起留下，v1→v2 迁移出的「已 ack + 待投递」行就会**每轮 fresh、永不收敛**
+  （`delivered` 永不写、`retries` 恒 0、连 `maxRetries` 都拦不住），症状与用户报的一模一样。
+  既有测试的盲区：那条「同轮 deliver 与 legacy observe 合并后不得同时 undelivered」的 fixture
+  没有 `handled`，正好绕开早退分支 —— 已补 3 条守卫（2 条状态房：带 `handled` 的同一行、
+  `migrateV1Watermark` 直接产出的组合；1 条决策房端到端：投递后必须从 fresh 收敛成 handled）。
+- ⚠️ **准确表述**：`cursor` 只是**部分语义**的哈希（title / body / state / state_reason / author /
+  assignees / labels（排除 ack 标签）/ **comments 计数** / draft / pr），**不覆盖**评论正文被编辑或删除
+  （计数不变）、`updated_at`、milestone、reactions、locked、issue type 等。所以本判据的含义是
+  「**这个版本已被处置过**」，而**不是**「内容一定没变」。代价：ack 之后对方**只编辑已有评论**不会被
+  发现（修前也只是靠 retry 噪音反复重叫，并非真的检测到了变化）。要覆盖评论编辑应单独立项
+  （把评论正文纳入 `issueCursor()`，或用只拉评论的 `onlyNewComments` 模式），不混在本改动里。
+- ⚠️ **指纹碰撞（已知，比上面那条更隐蔽）**：`handled.cursor` 是**整条 issue 的内容指纹**，所以
+  「新的内容恰好哈希回旧值」也会被判成已处置而**永久静默**。两个真实可命中的形状：
+  1. **评论计数先减后增**：ack 时 3 条 → 有人删 1 条（计数 2，唤醒一次）→ 又来 1 条**新**评论
+     （计数回到 3）⇒ 指纹与 ack 时**逐字节相同** ⇒ 新评论被吞。
+  2. **标题改了又改回**：A → B（唤醒）→ A ⇒ 指纹回到 A ⇒ 判已处置。
+  修前这两条会靠 retry 噪音「碰巧」再叫一次（并非真的检测到变化），现在会安静。
+  **根治需要把评论 id 集（而不只是计数）纳入 `issueCursor()`，或用只拉评论的 `onlyNewComments`** ——
+  单独立项，不在本版。已知会吞内容，故明确记在这里。
+- ⚠️ **行为变更（刻意）**：`ack 的 cursor ≠ 轮询的 cursor` 时，从「handled（静默）」改为「retry（叫醒）」。
+  取向：**宁可多叫醒一次，也不要因口径不一致而永久静默。**
+- ⚠️ **已知问题（已知会多叫醒一次的口径不一致路径，未在本版收敛——另开议题）**：
+  1. `watch_ack` 传入的 `label` 与守的 `ackLabel` 不一致（手动指定了别的标签）。
+     **怎么核对**：`watch_status` 里看该守的 `ackLabel` 与 `lastAcked.label` 是否相同。
+  2. `ackLabel` 在守的生命周期内被改写（换标签后旧 ack 与新一轮的 cursor 口径不同）。
+     **怎么核对**：同一界面上「回执」标签是否被改过；面板里该条 `lastAcked.at` 早于改标签时间。
+  3. `onlyNewComments` 模式下轮询用 `c:` 口径、而 `watch_ack` 写的是 `h:`（`issueCursor()`）口径，
+     两者永不相等 ⇒ handled 判定落空。**实测该模式的净效果是「不额外唤醒」而不是「多叫一次」**：
+     `lib/index.js` 的 `allowRetry: !onlyNewComments` 让该模式只把 `fresh` 送去投递，判成
+     `waiting`/`retry`/`exhausted` 的条目都不会发出 —— 表现是水位显示与决策不一致（面板可能显示
+     「等待/重试」但实际没唤醒），新评论来了仍会因 `c:` 哈希变化而正常唤醒。
+     **怎么核对**：该守的 `filters.onlyNewComments` 为真，且 `watch_trace` 里 seen 水位以 `c:` 开头。
+  前两条会让「已 ack」判定落空一次 ⇒ 用户可能看到**一次多余唤醒**；第三条不额外唤醒，只让水位显示
+  与决策不一致。**这都是预期行为**，不是回归；若真机上遇到，先按上面的核对方法排掉这三条再怀疑新问题。
+- Tests：全量 **1527 passed**（`origin/main` 基线 1519 → 1527，**新增 8 条**）。八条分三类：
+  · 4 条主体守卫（新增）—— 同 cursor 重复投递仍是 handled / **ack 的是 A 而新版本 B 已投递未 ack
+    ⇒ current=B 必须是 retry/waiting，不得 handled**（这条是对抗审计指出的缺口，曾让一个错误实现
+    通过全部用例）/ `deliver` 对已 ack 同 cursor 不记重复投递 / `handle` 收敛同 cursor 的 `delivered`；
+  · 3 条 `handled + undelivered` 收敛守卫（本轮修硬伤时补，见上）；
+  · 1 条「cursor 已知盲区」事实锁定（`test/data-provider.test.mjs`）：评论正文编辑 / 计数碰撞 /
+    标题改回都会哈希回旧值 —— 把上面「准确表述」那段的边界钉成断言，改语义时必须同步改文档。
+  另注：「cursor 变仍唤醒」「从未 ack 不受影响」两条是**既有**用例（`test/watermark-decision.test.mjs`
+  的基线用例），本版没动它们，只是继续覆盖这两条行为。
+  变异 3 条各自独立变红：① round 比较回退成 `handled.round >= delivered.round`；
+  ② `deliver` 早退不清 `undelivered`；③ `handle` 不收敛同 cursor 的 `delivered`。
+
 ## [2.0.5] - 2026-12-01
 
 - **修 2.0.4 线上回归**：PR 守的 GraphQL 查询把 commit 字段层级写错（`commits.nodes{oid author}` → `commits.nodes{commit{oid author{user{login}}}}`），GitHub 整条查询报 `Field 'oid' doesn't exist on type 'PullRequestCommit'`，导致「监控对外 PR」每轮失败、进入退避停摆（真机连续失败 12 次）。

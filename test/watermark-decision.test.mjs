@@ -41,6 +41,55 @@ test('决策房：ack 自己的新 cursor 是 handled，不 fresh、不 retry', 
   assert.equal(out.retry.length, 0)
 })
 
+test('决策房：ack 之后又出现**同 cursor** 的重复投递，仍然 handled（不得 retry / 不得再叫醒）', () => {
+  /**
+   * 真机回归（2026-12-01）：同一个 issue 内容一字未变，却连续叫醒 6 次。
+   * 状态里是这一形态 —— `handled.round` 比 `delivered.round` **小**：
+   *
+   * ```
+   * round 130: ack          → handled   = { cursor: C, round: 130 }
+   * round 131: 同 cursor 投递 → delivered = { cursor: C, round: 131 }
+   * ```
+   *
+   * 旧判据 `handled.round >= delivered.round`（130 >= 131 为假）⇒ 落进 retry，
+   * 每轮再投递又把 delivered 顶高一层 ⇒ 永远追不上 ⇒ 无限唤醒。
+   */
+  let state = observe(createWatermarkState(), 'issue:7', 'c', { round: 1 })
+  state = deliver(state, 'issue:7', 'c', { round: 2, at: AT })
+  state = handle(state, 'issue:7', 'c', { round: 3, at: AT })
+  state = deliver(state, 'issue:7', 'c', { round: 4, at: AT })
+  state = deliver(state, 'issue:7', 'c', { round: 5, at: AT })
+  const out = decideWatermark({ items: [rec('issue:7', 'c')], obs: state.obs, now: NOW + 999999 })
+  assert.deepEqual(keys(out.handled), ['issue:7'])
+  assert.equal(out.fresh.length, 0, '★ 不得当成新内容')
+  assert.equal(out.retry.length, 0, '★ 不得重试叫醒（这就是连续 6 次的来源）')
+  assert.equal(out.waiting.length, 0)
+  assert.equal(out.exhausted.length, 0)
+})
+
+test('决策房：ack 的是 A、新版本 B 已投递未 ack ⇒ current=B 必须是 waiting/retry，**不得** handled', () => {
+  /**
+   * 对抗审计的守卫缺口（2026-12-01）：错误实现
+   * `if (handled && (same(current, handled.cursor) || (delivered && same(current, delivered.cursor)))) → handled`
+   * 曾经**通过全部用例**。它会让「ack 了旧版、新版已唤醒但还没处置」这条最常见的行
+   * 永久静默 —— 因为 `delivered` 一定等于 current。
+   *
+   * 正确语义：只有 current 等于 **handled** 的 cursor 才算处置过；
+   * current 等于 delivered（而未 handled）⇒ 还没处置 ⇒ 交给 retry/waiting。
+   */
+  let state = observe(createWatermarkState(), 'issue:7', 'A', { round: 1 })
+  state = deliver(state, 'issue:7', 'A', { round: 2, at: AT })
+  state = handle(state, 'issue:7', 'A', { round: 3, at: AT })
+  state = deliver(state, 'issue:7', 'B', { round: 4, at: AT })
+  const out = decideWatermark({
+    items: [rec('issue:7', 'B')], obs: state.obs, now: NOW + 999999, cooldownMs: 600000, maxRetries: 2,
+  })
+  assert.equal(out.handled.length, 0, '★ 新版 B 尚未 ack，绝不能判 handled（会永久静默）')
+  assert.equal(out.unchanged.length, 0)
+  // B 已投递：冷却外 ⇒ retry；冷却内 ⇒ waiting。两者都可以，**不可**是 handled/fresh 以外的静默。
+  assert.equal(out.retry.length + out.waiting.length, 1, '★ 必须仍在候选里（retry 或 waiting）')
+})
+
 test('决策房：ack 后真正的外部更新再次成为 fresh', () => {
   let state = observe(createWatermarkState(), 'issue:7', 'before', { round: 1 })
   state = handle(state, 'issue:7', 'own-ack', { round: 2, at: AT })
@@ -134,4 +183,26 @@ test('决策房：支持数据源注入 cursor 比较器', () => {
     sameCursor: (left, right) => String(left) === String(right), now: NOW,
   })
   assert.deepEqual(keys(out.unchanged), ['issue:1'])
+})
+
+test('决策房 + 状态房：legacy 行 handled+undelivered 必须收敛成 handled，不能每轮 fresh（对抗审计打穿的硬伤）', () => {
+  // 端到端复现审计的探针：这一行「已 ack 过」同时「待投递」（v1→v2 迁移的产物）。
+  // 修复前：决策端因为 undelivered 永远判 fresh，写入端 `handled.cursor === position` 又永远早退
+  // ⇒ delivered 永不写、retries 恒 0 ⇒ 每轮唤醒、永不收敛。
+  let state = observe(createWatermarkState(), 'issue:7', 'C', { round: 1 })
+  state = handle(state, 'issue:7', 'C', { round: 2, at: AT })
+  state = { ...state, obs: { ...state.obs, 'issue:7': { ...state.obs['issue:7'], undelivered: true } } }
+
+  // 第一轮：undelivered 让决策端判 fresh（这是对的 —— 迁移遗留确实要投递一次）
+  const first = decideWatermark({ items: [rec('issue:7', 'C')], obs: state.obs, now: NOW })
+  assert.deepEqual(keys(first.fresh), ['issue:7'], '第一轮应当 fresh（待投递标记还在）')
+
+  // 投递成功 → 写入端必须清掉 undelivered
+  state = deliver(state, 'issue:7', 'C', { round: 3, at: AT })
+  assert.equal(state.obs['issue:7'].undelivered, undefined, '★ 投递后必须清掉 undelivered，否则永久 fresh')
+
+  // 第二轮：必须收敛为 handled，不再唤醒
+  const second = decideWatermark({ items: [rec('issue:7', 'C')], obs: state.obs, now: NOW + 11 * 60_000, maxRetries: 1 })
+  assert.equal(second.fresh.length, 0, '★ 第二轮不得再 fresh（连 maxRetries=1 都拦不住的病根在这里）')
+  assert.deepEqual(keys(second.handled), ['issue:7'], '★ 第二轮必须是 handled')
 })
