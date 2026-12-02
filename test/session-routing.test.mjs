@@ -541,3 +541,66 @@ test('收件箱去重后，真实事件不会被同类噪音挤出上限', async
   assert.ok(subjects.includes('real-1') && subjects.includes('real-2'), '真实事件必须还在：' + JSON.stringify(subjects))
   assert.equal(subjects.filter((s) => s === 'noisy').length, 1, '同类噪音只留一条')
 })
+
+// ── 收件箱清理（双盲 A 组 Medium：只进不出）─────────────────────────
+// 收件箱只进不出 = 一次误配刷进来的噪音永久占位，用户既处理不掉也看不全。
+// 那不是「绝不静默丢弃」，而是「永不清理」。清理必须由人触发。
+test('dropUnrouted 按 subject 匹配（不是按内部 key）', async () => {
+  const { dropUnrouted } = await import('../lib/watch.js')
+  const list = [
+    { subject: 'repo:a', reason: 'unrouted' },
+    { subject: 'repo:b', reason: 'unrouted' },
+    { subject: 'repo:a', reason: 'llm' },
+  ]
+  const out = dropUnrouted(list, ['repo:a'])
+  assert.deepEqual(out.map((r) => r.subject), ['repo:b'], '同一 subject 的不同 reason 一起清掉')
+  assert.equal(list.length, 3, '不改入参')
+  assert.deepEqual(dropUnrouted(list, []).length, 3, '空列表不动任何条目')
+})
+
+test('hub_inbox：能列出、能按 subject 移除、能清空、写操作要 confirm', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-inbox-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const bag = []
+  const mod = await import('../lib/index.js?inbox=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  const inbox = bag.find((t) => t.name === 'hub_inbox')
+  assert.ok(inbox, 'hub_inbox 必须已注册')
+  for (const s of ['a', 'b', 'c']) await route.execute({ subject: s, rules: [], candidates: [], format: 'json' })
+
+  const listed = JSON.parse(await inbox.execute({ format: 'json' }))
+  assert.equal(listed.count, 3)
+
+  // 没有 confirm 不许写
+  const refused = String(await inbox.execute({ clear: true }))
+  assert.match(refused, /confirm/i, '写操作缺 confirm 必须被拒：' + refused)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.length, 3, '被拒时不能动数据')
+
+  // 按 subject 移除
+  const dropped = JSON.parse(await inbox.execute({ drop: ['a'], confirm: true, format: 'json' }))
+  assert.equal(dropped.removed, 1)
+  const left = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.map((r) => r.subject)
+  assert.deepEqual(left, ['b', 'c'], '清理必须真的写进磁盘（不能被合并逻辑并回来）：' + JSON.stringify(left))
+
+  // 清空
+  const cleared = JSON.parse(await inbox.execute({ clear: true, confirm: true, format: 'json' }))
+  assert.equal(cleared.removed, 2)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.length, 0)
+
+  // 清空后新事件仍能正常进
+  await route.execute({ subject: 'after-clear', rules: [], candidates: [], format: 'json' })
+  const after = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.map((r) => r.subject)
+  assert.deepEqual(after, ['after-clear'], '清空不应把收件箱弄坏')
+})

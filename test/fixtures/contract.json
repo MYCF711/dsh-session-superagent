@@ -18,6 +18,16 @@
       ]
     },
     {
+      "name": "hub_inbox",
+      "params": [
+        "clear",
+        "confirm",
+        "drop",
+        "format"
+      ],
+      "required": []
+    },
+    {
       "name": "hub_route",
       "params": [
         "candidates",

@@ -2,6 +2,22 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.25] - 2026-12-02
+
+### Added
+
+- **`hub_inbox` 工具**：查看 / 清理未路由收件箱。收件箱以前**只进不出** —— 一次误配规则刷进来的噪音会永久占着位置，用户既处理不掉也看不全。那不是「绝不静默丢弃」，而是「永不清理」。
+  `drop: [subject]` 按 subject 移除（同一 subject 的不同 reason 一起清掉，因为人看到的是 subject 不是内部 `subject+reason` 编码）；`clear: true` 清空；写操作必须 `confirm: true`。
+- **清理不自动发生**：只有人知道那条还需不需要看，自动清等于把「绝不静默丢弃」变成「悄悄丢掉」。
+
+### Fixed
+
+- **清理写入被合并逻辑并回来**：`writeState` 的 `unrouted` 按内容并集合并（那是为了防止陈旧快照抹掉新事件），但清理是**权威删除** —— 两者冲突，实测「清空」写完盘上还是原来那些，用户点了没反应。加了显式 `unroutedReplace` 选项，只有清理路径走替换，其余仍走并集。
+
+### 影响面
+
+- 工具数 13 → **14**；`lib/watch.js` / `lib/index.js`：**服务端改动需重载宿主才生效**。
+
 ## [2.0.24] - 2026-12-02
 
 ### Fixed（双盲 A 组 Medium：重复噪音挤掉真实事件）
