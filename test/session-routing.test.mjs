@@ -498,3 +498,46 @@ test('hub_route 候选只含与自己有关系的会话，不泄露无关会话'
   const carol = await as('CAROL')
   assert.deepEqual(carol, [], '无关会话不该拿到任何别人的 id：' + JSON.stringify(carol))
 })
+
+// ── 收件箱去重（双盲 A 组 Medium：重复噪音挤掉真实事件）──────────────
+test('pushUnroutedDedup：同 subject+reason 只留一条并累计次数', async () => {
+  const { pushUnroutedDedup, unroutedKey } = await import('../lib/watch.js')
+  assert.equal(unroutedKey({ subject: 'a', reason: 'r' }), unroutedKey({ subject: 'a', reason: 'r' }))
+  assert.notEqual(unroutedKey({ subject: 'a', reason: 'r' }), unroutedKey({ subject: 'a', reason: 'llm' }))
+
+  let list = []
+  for (let i = 0; i < 10; i += 1) list = pushUnroutedDedup(list, { subject: 'noisy', reason: 'unrouted', at: 't' + i })
+  assert.equal(list.length, 1, '同一条不该刷屏成 10 条')
+  assert.equal(list[0].seenCount, 10, '要记下它其实来了 10 次')
+  // 位置不变：不会因为反复出现而插队到最前
+  list = pushUnroutedDedup(list, { subject: 'other', reason: 'unrouted', at: 't9' })
+  assert.equal(list[0].subject, 'noisy', '先到的保持在原位')
+})
+
+test('收件箱去重后，真实事件不会被同类噪音挤出上限', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-dedup-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const bag = []
+  const mod = await import('../lib/index.js?dedup=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  // 60 条同类噪音 + 2 条真实事件
+  for (let i = 0; i < 60; i += 1) await route.execute({ subject: 'noisy', rules: [], candidates: [], format: 'json' })
+  for (const s of ['real-1', 'real-2']) await route.execute({ subject: s, rules: [], candidates: [], format: 'json' })
+
+  const rows = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted || []
+  const subjects = rows.map((r) => r.subject)
+  assert.ok(subjects.includes('real-1') && subjects.includes('real-2'), '真实事件必须还在：' + JSON.stringify(subjects))
+  assert.equal(subjects.filter((s) => s === 'noisy').length, 1, '同类噪音只留一条')
+})
