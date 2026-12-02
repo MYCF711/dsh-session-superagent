@@ -184,9 +184,16 @@ test('hub_route：命中返回目标，未命中记进收件箱且能在状态�
 })
 
 test('hub_route：record=false 时只判定、不落记录', async () => {
-  const { readFileSync } = await import('node:fs')
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { readFileSync, mkdirSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const dir = process.env.DSH_SUPERAGENT_STATE
+  // 自己建目录，不读上一个测试留下的 process.env —— 那是隐式耦合，
+  // CI 上并行/换序时就会红（2026-12-02 实际红过两次）。
+  const dir = tempDir('zhuli-recfalse-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
   const before = (() => {
     try { return (JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted || []).length } catch { return 0 }
   })()
