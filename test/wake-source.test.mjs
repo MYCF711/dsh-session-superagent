@@ -75,3 +75,25 @@ test('真实 wake 发出的消息 source.kind 是 superagent-wake，且带 repo/
   assert.equal(source.pluginVersion, undefined, '版本不进模型上下文')
   assert.equal(source.homepage, undefined, '链接不进模型上下文')
 })
+
+// ── 标签进 source（2026-12-03）──────────────────────────────────────
+// objective 的第二级叫「正则/**标签**」，但在此之前标签走不通：
+// wake 正文里有 `标签: p1, bug` 这一行（watch.js 的 renderItem 加的），
+// 而 wakeSourceFacts 从没把它提取出来 —— 于是「按标签路由」只能靠正则去猜 subject 里不存在的字。
+//
+// 注意：路由本身**不读 source**，subject 由调用方（Hub 预设）构造。
+// 所以这里只保证「事实被正确交出去」，预设才有东西可用。
+test('wakeSourceFacts：抽出标签，且在「指派:」「http」处停住', () => {
+  const body = '【主理鱼】acme/widgets 有 1 条新动态\n'
+    + '- #42 (issue) 标签: p1, bug 指派: @x https://github.com/acme/widgets/issues/42'
+  const facts = __test.wakeSourceFacts(body, 'github')
+  // 贪婪匹配会把「指派: @x https://…」一起吃进去 —— 第一版就是这么错的（实测被抓）
+  assert.equal(facts.labels, 'p1,bug', '标签只到「指派:」之前，实际 ' + JSON.stringify(facts.labels))
+})
+
+test('wakeSourceFacts：标签在行尾、只有一条、以及没有标签三种情形', () => {
+  const mk = (tail) => __test.wakeSourceFacts('【主理鱼】acme/w 有 1 条新动态\n- #1 (issue) ' + tail, 'github')
+  assert.equal(mk('标签: p1, bug').labels, 'p1,bug', '标签在行尾')
+  assert.equal(mk('(issue) 标签: only-one https://a/b/1').labels, 'only-one', '单标签 + URL')
+  assert.equal(mk('(issue) 无标签行 https://a/b/1').labels, undefined, '没有标签时不该编一个空的')
+})
