@@ -16,7 +16,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **守可以把唤醒目标指定到另一个会话**（`watch_start` / `watch_pr_start` 新增 `targetSessionId`，Hub 分派的第 0 阶段）。
+  不传时**行为与 2.0.8 逐字段相同**（`target === owner === currentInitiator`、`routed === false`，状态文件不多任何字段，有测试锁住）。
+  传了必须能 `agents.get()` 到活会话 —— 否则会造出一条死守，正是 #80 的症状；并拒绝 `worker-` 子会话（与 executor/assignment 抢同一会话）、拒绝超长 id。
+  新增 `ownerSessionId` 只在**真正分派**时记录：守的 `sessionId` 是接收方，不记建守人就会出现建完改不了、停不了。
+
 ### Fixed
+
 
 - **ack 之后我们自己又回评，仍会把自己叫醒**（2.0.6 没覆盖到的那一半）。现场（2026-12-01 用户报
   「我们还是会被自己的评论唤醒」）：处理完一个 issue 的动作是「回评 + 打标签」，如果顺序是

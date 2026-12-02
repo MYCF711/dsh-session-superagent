@@ -65,6 +65,14 @@ test('worker- 子会话被拒绝（与 executor/assignment 抢同一个会话）
   assert.match(r.error, /worker-/)
 })
 
+test('worker- 前缀大小写都不放过（拒绝判据不该依赖拼写大小写）', () => {
+  for (const id of ['worker-abc', 'WORKER-abc', 'Worker-abc']) {
+    const r = __test.resolveSessionTarget(makeCtx({ live: ['session-self', id] }), { targetSessionId: id })
+    assert.ok(r.error, id + ' 必须被拒绝')
+    assert.match(r.error, /worker-/i)
+  }
+})
+
 test('超长 targetSessionId 被拒绝（防状态文件被灌大）', () => {
   const r = __test.resolveSessionTarget(makeCtx(), { targetSessionId: 'x'.repeat(201) })
   assert.ok(r.error)
