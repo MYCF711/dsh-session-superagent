@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.49] - 2026-12-03
+
+### Added
+
+- **`docs/CI-本地等价验证.md`**：GitHub Actions 故障期间怎么在本地复刻 CI，以及**哪些环境差异已经核过不影响结论**。
+
+  核过的四项：
+
+  | 差异 | 结论 | 依据 |
+  |---|---|---|
+  | Node 22 vs 24 | 当前不影响 | `engines >=22.19.0`；全仓未用 `toSorted`/`toReversed`/`Object.groupBy`/`Promise.withResolvers`；`test.after`/`afterEach` 自 18 就有 |
+  | CI 有 `GH_TOKEN` | 不影响 | 全仓没有任何 `process.env.GH_TOKEN`/`GITHUB_TOKEN` 读取，不存在 gh/mock 分叉 |
+  | runner 的 HOME 是空的 | 不影响 | 实测把 HOME/USERPROFILE 指到空临时目录，`session-routing.test.mjs` 仍 46/46 |
+  | 测试硬编码本机路径 | 不存在 | 搜 `D:/DeepSeek`/`大肥鱼工作区` 只命中一条历史注释 |
+
+### 明确写了「本地覆盖不到什么」
+
+- **Node 22 的真实运行时行为**：本地只有 Node 24 且无 nvm。上面是**静态扫描 + API 清单比对**，不是"在 22 上跑过"。
+- `npm ci` 的干净安装（本地 `node_modules` 是渐进的，不是从 lockfile 重装）。
+- runner 的路径长度 / 权限 / 时区。
+
+  所以 Actions 恢复后**仍然要等 CI 真跑一遍**才能说「CI 绿」——本地结果不能替代。
 ## [2.0.48] - 2026-12-03
 
 ### Fixed
