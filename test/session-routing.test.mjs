@@ -988,3 +988,44 @@ test('receiptState：acked 之后的新唤醒必须回到 delivered-waiting（ac
   // 4) 投递失败要单独一档，不能混进“等待中”
   assert.equal(receiptState({ lastWake: 'failed: 网络错误' }, now).state, 'not-delivered')
 })
+
+// ── 「交给 LLM 挑」不是「没路由」，不该进收件箱 ───────────────────
+// llm 规则返回 targetSessionId:null + 候选池，意思是「由预设从候选里挑」，
+// 而收件箱是「无处可去的事件」的最后保障。
+// 以前两者混为一谈：每走一次 LLM 兜底就往收件箱塞一条，
+// 于是收件箱被「待挑选」的条目淹掉，分不清哪些是真没人管。
+test('hub_route：llm 兜底不记收件箱，真未路由必须记', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-llmrec-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?llmrec=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  // llm：有候选池 → 交预设挑，不记
+  const llm = JSON.parse(await route.execute({ subject: 'e1', rules: [{ kind: 'llm' }], candidates: ['s1'], format: 'json' }))
+  assert.equal(llm.reason, 'llm')
+  assert.equal(llm.recorded, false, '「交给 LLM 挑」不是「没路由」，不该进收件箱')
+
+  // 真未路由：必须记（绝不静默丢弃）
+  const none = JSON.parse(await route.execute({ subject: 'e2', rules: [], candidates: [], format: 'json' }))
+  assert.equal(none.reason, 'unrouted')
+  assert.equal(none.recorded, true, '真没地方去的必须留痕')
+
+  // 收件箱里只该有 e2
+  const st = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  const subjects = (st.unrouted || []).map((x) => x.subject)
+  assert.deepEqual(subjects, ['e2'], '收件箱不能被待挑选的条目污染：' + JSON.stringify(subjects))
+})
