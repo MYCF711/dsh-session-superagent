@@ -47,6 +47,9 @@ if ($snippet -notmatch 'preset-hub') { throw '片段文件内容不对（找不�
 # 关键：不能用 Set-Content -Encoding UTF8 —— PowerShell 5.1 会写 BOM，
 # BOM 落在 YAML 第一行会让 `- id:` 变成非法 token，整个 patch 加载失败。
 $snippet = $snippet.TrimStart([char]0xFEFF)
+# 片段末尾自带换行；规范成「恰一个换行再拼」——否则拼接处会多出空行，
+# 而原文首行的注释（# gokifu-compact…）会被一堆空行隔开，看起来像被孤立了。
+$snippet = $snippet.TrimEnd() + [Environment]::NewLine
 $new = $snippet + $text
 [System.IO.File]::WriteAllText($Patch, $new, (New-Object System.Text.UTF8Encoding($false)))
 

@@ -2,6 +2,23 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.36] - 2026-12-02
+
+### Added
+
+- **Hub 预设安装脚本的契约测试**（5 条）。这个脚本要改 `cordis.patch.yml`（DSH 启动配置），改错会让宿主起不来，而它此前**零测试**。
+
+  钉死：备份 + 哈希校验 + 失败回滚三者都在；幂等分支存在；写入不带 BOM（PS 5.1 的 `Set-Content -Encoding UTF8` 会写 BOM，BOM 落在 YAML 第一行会让 `- id:` 非法）；拼接前把片段末尾规范成一个换行；不重启宿主、不碰 profile。
+
+- **安装脚本实测跑通**（假 `DSH_HOME`）：3 个顶层条目、无非法顶层行、**无 BOM**、`preset-hub` 在首位且只有 1 处、原注释仍紧邻 `preset-standard`、二次执行正确提示「已存在」。真实 `cordis.patch.yml` 全程未被改动。
+
+### Fixed
+
+- 安装脚本拼接处会多出空行（片段末尾自带两个换行）：改为 `TrimEnd()` 后补一个换行。
+
+### 说明
+
+- 测试先**假过两次**才写对：第一版匹配到了注释里的 `Set-Content`；第二版匹配到了 `Write-Output` 里那行「告诉用户怎么回滚」的打印，于是删掉真正的 catch 回滚仍然 pass。收紧后注入验证：删回滚 → 失败；改带 BOM 写法 → 失败。
 ## [2.0.35] - 2026-12-02
 
 ### Added
