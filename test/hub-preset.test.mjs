@@ -91,3 +91,46 @@ test('Hub 预设：顶层结构与官方 preset 同构（id / name / config.id /
   const strayTop = SNIPPET.split('\n').filter((l) => l.trim() && !/^\s/.test(l) && !l.startsWith('-'))
   assert.deepEqual(strayTop, [], '有缩进错误的顶层行：' + JSON.stringify(strayTop))
 })
+
+// ── 安装脚本的静态契约 ─────────────────────────────────────────────
+// 这个脚本要改 `cordis.patch.yml`（DSH 启动配置），改错会让宿主起不来。
+// 它此前**零测试**。这里做静态审查：既有的安全措施不能被顺手删掉。
+const INSTALLER = readFileSync(join(ROOT, 'scripts', 'install-hub-preset.ps1'), 'utf8')
+
+test('安装脚本：必须有备份 + 哈希校验 + 失败回滚', () => {
+  assert.match(INSTALLER, /Copy-Item.*\$Backup/, '要先备份')
+  assert.match(INSTALLER, /Get-FileHash/, '要校验备份哈希')
+  assert.match(INSTALLER, /备份哈希不一致.*中止|backupHash -ne/, '哈希不一致必须中止')
+  // 回滚必须在 **catch 里真的执行**，不能只是 Write-Output 打印一行让人自己敲 —— 两者都含 Copy-Item，只匹配字面会假过（实测删掉 catch 里的回滚仍然 pass）
+  const rollbackExec = INSTALLER.split(String.fromCharCode(10))
+    .filter((line) => !line.trim().startsWith('Write-Output'))
+    .some((line) => new RegExp("Copy-Item -LiteralPath \\$Backup -Destination \\$Patch").test(line))
+  assert.ok(rollbackExec, 'catch 里要真的回滚（不是只打印指令）')
+})
+
+test('安装脚本：必须幂等（已存在 preset-hub 就不再插）', () => {
+  assert.match(INSTALLER, /已存在 \$Marker，无需重复安装|无需重复安装/, '要有幂等分支')
+  assert.match(INSTALLER, /exit 0/, '幂等时应正常退出')
+})
+
+test('安装脚本：写入不能带 BOM（BOM 会让 YAML 第一行非法）', () => {
+  // PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM —— 脚本注释里点名过这个坑
+  assert.match(INSTALLER, /UTF8Encoding\(\$false\)/, '必须用不带 BOM 的 UTF8Encoding')
+  // 只看**非注释行**：脚本第 47 行是在注释里点名这个坑，不该被判为违规
+  // 只看**非注释行**：脚本第 47 行是在注释里点名这个坑，不该被判为违规
+  const execLines = INSTALLER.split(String.fromCharCode(10))
+    .filter((line) => !new RegExp("^\\s*#").test(line))
+    .join(String.fromCharCode(10))
+  assert.ok(!new RegExp("Set-Content[^\\n]*-Encoding\\s+UTF8\\b").test(execLines),
+    '不能用会写 BOM 的 Set-Content -Encoding UTF8')
+  assert.match(INSTALLER, /TrimStart\(\[char\]0xFEFF\)/, '片段要剥掉可能存在的 BOM')
+})
+
+test('安装脚本：拼接前把片段末尾规范成一个换行（否则多出空行）', () => {
+  assert.match(INSTALLER, /TrimEnd\(\)\s*\+\s*\[Environment\]::NewLine/, '拼接前要 TrimEnd 再补一个换行')
+})
+
+test('安装脚本：不重启、不写 profile，只动 patch', () => {
+  assert.ok(!/Stop-Process|taskkill|Restart-/i.test(INSTALLER), '安装脚本不许停/重启宿主（铁律 1）')
+  assert.ok(!/profiles?[\/]/i.test(INSTALLER), '不该碰 profile 目录')
+})
