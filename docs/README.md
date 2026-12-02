@@ -16,7 +16,10 @@
 | [official-decomp/](official-decomp/01-structure-tree.md) | **完整官方结构树**：运行时/事件源/面板/提示词运维逐文件解构，以及已落地与待吸收清单 |
 | [ui-decomp/](ui-decomp/03-gap-map.md) | **UI 复用主任务**：DSH 主库素材、superagent 控件、逐页差距、宿主原语 smoke 与实施回写 |
 | [competitive-analysis](competitive-analysis.md) | 想知道和 Sweep / CodeRabbit 这类工具的差别 |
+| [设计-Hub分派与原路返回-最小方案](设计-Hub分派与原路返回-最小方案.md) | **Hub 实施的唯一依据**：逐处改动清单 + 行号 + ownerSessionId 分离 + 回执两分支 |
+| [方案-中控Hub定稿-四方案四审计收敛](方案-中控Hub定稿-四方案四审计收敛.md) | **要动手做 Hub 就读这份**：四方案四审计收敛后的唯一方案、批次顺序、安全边界 |
 | [设想-中控Hub评估](设想-中控Hub评估.md) | 想往「一个中控管多会话多来源」演进：三层拆解、技术前提实测、依赖与推进顺序 |
+| [设计-Hub分派与原路返回-最小方案](设计-Hub分派与原路返回-最小方案.md) | 要动手做分派：为什么给守加 `targetSessionId` 而不是加 `dispatch` 工具、四级阶梯与冲突、回执两分支、行数与风险 |
 | [市场摸底与官方达成度](市场摸底与官方达成度.md) | DSH 插件市场 19 个 superagent 类插件全景、我们 vs 官方九段链路的实测达成度、四个该抄的功能 |
 | [deepseek-papers](deepseek-papers.md) | 想知道设计取舍背后的研究依据 |
 | [真机验证清单](真机验证清单.md) | 重启后三条命令 + 三个动作，5 分钟确认新代码在跑 |
