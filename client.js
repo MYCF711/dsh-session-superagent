@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.18'
+    const CLIENT_VERSION = '2.0.20'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -4082,6 +4082,11 @@ window.__ModuleLoader__.load({
       }
       const sessionGoal = body.sessionGoal || null
       const credentials = body.credentials || { token: 'none', sshKeyPath: 'none' }
+      // 未路由收件箱（2.0.12 的服务端能力）：事件有动静但没有命中任何规则。
+      // 面板以前完全没有入口 —— 只有 API 能看见，等于「静默」在界面上。
+      const unrouted = body.unrouted && typeof body.unrouted === 'object'
+        ? { count: Number(body.unrouted.count) || 0, recent: Array.isArray(body.unrouted.recent) ? body.unrouted.recent : [] }
+        : { count: 0, recent: [] }
 
       useEffect(() => {
         if (goalTouched) return
@@ -5451,6 +5456,22 @@ window.__ModuleLoader__.load({
           value: tab, onChange: setTab, label: '主理鱼分区',
         }),
         notice ? h('div', { className: 'dt-banner dt-danger', role: 'alert', 'aria-atomic': 'true' }, notice.text) : null,
+        // 未路由事件：有动静、但没命中任何规则，所以没派出去。
+        // 服务端 2.0.12 起就把它持久化了（上限 50、不推进水位），但面板一直没有入口 ——
+        // 使用者只能靠调 API 才知道「有东西卡住了」，等于在界面上静默。
+        // 只在 >0 时出现：0 是正常态，不该占位置。
+        unrouted.count > 0
+          ? h('div', { className: 'dt-banner', role: 'status', 'aria-atomic': 'true' },
+            h('p', null, '有 ' + unrouted.count + ' 条未路由：它们有动静但没命中任何规则，还没派出去。'
+              + '（不会丢——留在收件箱里，补好规则后会重新判定）'),
+            unrouted.recent.length > 0
+              ? h('p', null, '最近：' + unrouted.recent.slice(-3).map((row) => {
+                const subject = String((row && row.subject) || '（无 subject）')
+                const at = String((row && row.at) || '').slice(0, 16).replace('T', ' ')
+                return subject + (at ? ' @ ' + at : '')
+              }).join('；'))
+              : null)
+          : null,
         // 有新版本时在顶部提示一次；已装到 latest 且等待重载时完全隐藏，避免重复安装入口。
         update && update.hasUpdate && !updateAwaitingReload
           ? h('div', { className: 'dt-banner dt-banner-actions' },
