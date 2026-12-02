@@ -21,11 +21,33 @@
  * 退出码：0 = 一致；1 = 有漂移（--fix 能修）；2 = 本机没有可检查的 profile（跳过）
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 
 const FIX = process.argv.includes('--fix')
 const PKG = 'dsh-session-superagent'
+/** 本仓自己的版本：file: 声明的 profile 要拿它比（profile 里可能是陈旧副本）。 */
+/** 本仓绝对路径（规范化）：用来判断 file: 声明是否指向这里。 */
+const REPO_ROOT_NORM = (() => {
+  try {
+    // 去尾斜杠：new URL('..') 给的是带 / 的目录，而 profile 的 file: 声明不带，includes 会比不中
+    const raw = fileURLToPath(new URL('..', import.meta.url)).split(String.fromCharCode(92)).join('/')
+    const SLASH = String.fromCharCode(47)
+    return raw.endsWith(SLASH) ? raw.slice(0, -1) : raw
+  } catch {
+    return ''
+  }
+})()
+
+const REPO_VERSION = (() => {
+  try {
+    const here = join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json')
+    return JSON.parse(readFileSync(here, 'utf8')).version || ''
+  } catch {
+    return ''
+  }
+})()
 
 /** 本机 DSH home：优先环境变量，否则默认 `~/DeepSeek Harness/home`。 */
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), 'DeepSeek Harness', 'home')
@@ -57,8 +79,31 @@ if (!existsSync(profilesDir)) {
       continue
     }
     const installed = String(installedPkg.version || '')
-    // `link:` / `file:` 这类不是版本号，比不了也不该比
-    if (!/^\d+\.\d+\.\d+/.test(String(declared))) continue
+    if (!/^[0-9]+[.][0-9]+[.][0-9]+/.test(String(declared))) {
+      // `file:` / `link:` 声明没有版本号可比 —— 但**不能直接跳过**。
+      // 实测踩到（2026-12-03）：某个 profile 声明 `file:<本仓>`，node_modules 里却是
+      // 一个月前的陈旧副本（0.10.12），而宿主加载的正是它 —— 于是所有修复都不生效。
+      // 改成「与仓库源的 version 比」：不相等就是陈旧副本，必须重建。
+      // 只比**指向本仓**的 file: 声明。指向别的仓库（如 D:/主工作区/projects/…）
+      // 或 github:owner/repo#vX 整改的，与本站源码无关，报了只会是噪音。
+      // 只比**指向本仓**的 file: 声明；指向别的仓库或 github:tag 的与本站源码无关。
+      const BSEP = String.fromCharCode(92)
+      const norm = String(declared).split('file:').join('')
+        .split(BSEP).join('/').split('//').join('/').toLowerCase()
+      const pointsToThisRepo = String(declared).startsWith('file:')
+        && norm.includes(REPO_ROOT_NORM.toLowerCase())
+      if (!pointsToThisRepo) continue
+      const want = String(REPO_VERSION || '')
+      if (!want) continue
+      rows.push({
+        name,
+        declared: 'file:（跟仓库源比）',
+        installed,
+        ok: installed === want,
+        note: installed === want ? '' : 'profile 里是陈旧副本，仓库源已是 ' + want + ' —— 跑 sync-profile --repair --dir <该 profile>',
+      })
+      continue
+    }
     rows.push({ name, declared: String(declared), installed, ok: String(declared) === installed })
   }
 
@@ -73,7 +118,11 @@ if (!existsSync(profilesDir)) {
         continue
       }
       bad += 1
-      if (FIX && /^\d+\.\d+\.\d+/.test(row.installed)) {
+      // file:/link: 声明的行**不能 --fix**：它没有版本号可写，
+      // 硬把 installed 版本写进去会把 file: 链接改成固定版本号，破坏依赖语义（比不改更糟）。
+      // 这类只能重建副本：sync-profile --repair --dir <profile>。
+      const isFileDecl = String(row.declared).startsWith('file:') || String(row.declared).startsWith('link:')
+      if (FIX && !isFileDecl && /^[0-9]+[.][0-9]+[.][0-9]+/.test(row.installed)) {
         const pkgPath = join(profilesDir, row.name, 'package.json')
         const pkg = readJson(pkgPath)
         pkg.dependencies[PKG] = row.installed
@@ -82,7 +131,7 @@ if (!existsSync(profilesDir)) {
       } else {
         console.log(
           'FAIL ' + row.name.padEnd(14) + ' 声明 ' + row.declared + ' 但实装 ' + row.installed
-            + ' —— 下次 pnpm install 会静默降级回 ' + row.declared + '；用 --fix 对齐',
+            + (row.note ? ' —— ' + row.note : '—— 下次 pnpm install 会静默降级回 ' + row.declared) + '；用 --fix 对齐',
         )
       }
     }

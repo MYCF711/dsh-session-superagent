@@ -2,6 +2,31 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.50] - 2026-12-03
+
+### Fixed
+
+- **`file:` 声明的 profile 从未被检查，导致宿主加载陈旧副本**（真机踩到）：
+
+  某 profile 声明 `file:<本仓>`，`node_modules` 里却是一个月前的副本（0.10.12），
+  而宿主加载的**正是它** —— 于是 2.0.40～2.0.49 的所有修复都不生效，
+  而 `check-profile-version.mjs` 一直打印「2 个 profile 都一致」，因为它对 `file:` 直接 `continue` 跳过。
+
+  现在改成「与仓库源的 version 比」：不相等就是陈旧副本，必须重建。
+
+  **只比指向本仓的**：指向别的仓库（`file:D:/主工作区/...`）或 `github:owner/repo#vX` 的与本站源码无关，报了只会是噪音。
+
+- **`--fix` 会破坏 `file:` 声明**：旧逻辑把 installed 版本写进 `dependencies`，
+  等于把 `file:` 链接改成固定版本号，比不改更糟。现在 `file:` / `link:` 一律不走 `--fix`，只提示重建。
+
+### 真机处置
+
+`desktop-web-test`（宿主实际加载的那个）就地重建：补齐 **缺失 23 / 断链 21**，现为 2.0.49 且含全部修复。
+
+### 验证
+
+- 注入验证：退回「file: 全跳过」→ 测试失败（报 `SKIP … 没有 profile 声明依赖`）；还原 → 全过。
+- 新增 3 条测试：陈旧副本必须报出、指向别的仓库要 SKIP、`--fix` 不得改写 `file:` 声明。
 ## [2.0.49] - 2026-12-03
 
 ### Added
