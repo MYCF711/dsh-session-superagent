@@ -11,6 +11,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { tempDir } from './fixtures/tmpdir.mjs'
 
 process.env.DSH_SUPERAGENT_STATE = tempDir('zhuli-target-session-')
@@ -108,8 +111,6 @@ test('零配置建守：watcher 条目不写入 ownerSessionId（状态文件与
   const start = tools.find((tool) => tool.name === 'watch_start')
   assert.ok(start, 'watch_start 必须已注册')
   await start.execute({ repo: 'acme/plain', format: 'json' })
-  const { readFileSync } = await import('node:fs')
-  const { join } = await import('node:path')
   const state = JSON.parse(readFileSync(join(stateDir, 'watchers.json'), 'utf8'))
   const entry = Object.values(state.watchers || {})[0]
   assert.ok(entry, '必须建出一条守')
@@ -124,8 +125,6 @@ test('零配置建守：watcher 条目不写入 ownerSessionId（状态文件与
 
 async function bootTools(sessionId, watchers) {
   const dir = tempDir('zhuli-owner-' + sessionId + '-')
-  const { writeFileSync, mkdirSync } = await import('node:fs')
-  const { join } = await import('node:path')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers }), 'utf8')
   process.env.DSH_SUPERAGENT_STATE = dir
@@ -143,7 +142,6 @@ async function bootTools(sessionId, watchers) {
   })
   const find = (name) => bag.find((t) => t.name === name)
   const read = () => {
-    const { readFileSync } = require('node:fs')
     return JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).watchers
   }
   return { dir, find, read, join, readFileSync: (await import('node:fs')).readFileSync }
@@ -199,4 +197,52 @@ test('用例8 补充：第三者 stop 也停不掉别人的守', async () => {
   assert.match(out, /no watcher|error/i, '必须找不到/拒绝')
   const w = JSON.parse(t.readFileSync(t.join(t.dir, 'watchers.json'), 'utf8')).watchers
   assert.equal(w['acme/secret#victim'].enabled, true, '别人的守必须还在跑')
+})
+
+// ── 可见性与面板写保护（审计 MEDIUM-1 的收尾）───────────────────────────
+// 这三条锁住「分派后的守，接收方与建守人都能用；第三者既看不见也管不了」。
+
+test('canManageWatcher：接收方与建守人都算，第三者不算', () => {
+  const w = { sessionId: 'target-x', ownerSessionId: 'hub-a' }
+  assert.equal(__test.canManageWatcher(w, 'target-x'), true, '接收方要能管')
+  assert.equal(__test.canManageWatcher(w, 'hub-a'), true, '建守人要能管')
+  assert.equal(__test.canManageWatcher(w, 'session-B'), false, '第三者不许管')
+  // 老状态（无 ownerSessionId）：只有接收方能管，行为与旧版一致
+  const old = { sessionId: 's1' }
+  assert.equal(__test.canManageWatcher(old, 's1'), true)
+  assert.equal(__test.canManageWatcher(old, 's2'), false)
+  // 空值不应意外放行
+  assert.equal(__test.canManageWatcher(null, 's1'), false)
+  assert.equal(__test.canManageWatcher(w, ''), false)
+})
+
+test('watch_status 的可见性：建守人能看到自己派出去的守，第三者看不到', async () => {
+  const mkState = (dir, extra) => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers: extra }), 'utf8')
+  }
+  const base = { provider: 'github', enabled: true, intervalSec: 60, cursor: null, seen: {},
+    lastReported: {}, cooldownMs: 0, ackLabel: '主理鱼:已处理', priority: {}, executionMode: 'inline', kind: 'issue' }
+  const watchers = {
+    'acme/x#target-x': { ...base, id: 'acme/x#target-x', repo: 'acme/x', sessionId: 'target-x', ownerSessionId: 'hub-a' },
+  }
+
+  for (const [who, shouldSee] of [['hub-a', true], ['target-x', true], ['session-B', false]]) {
+    const dir = tempDir('zhuli-vis-' + who + '-')
+    mkState(dir, watchers)
+    process.env.DSH_SUPERAGENT_STATE = dir
+    const bag = []
+    const me = { id: who }
+    const mod = await import('../lib/index.js?vis=' + who + '=' + Date.now())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => me, get: (id) => ({ id, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    const status = JSON.parse(await bag.find((t) => t.name === 'watch_status').execute({ format: 'json' }))
+    // statusView 的输出条目里没有 id（只给 repo/状态等），按 repo 匹配
+    const seen = (status.watchers || []).some((w) => w.repo === 'acme/x')
+    assert.equal(seen, shouldSee, who + ' 的可见性不对（期望 ' + shouldSee + '）')
+  }
 })
