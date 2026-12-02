@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.35] - 2026-12-02
+
+### Added
+
+- **Hub 预设的契约测试**（`test/hub-preset.test.mjs`，5 条）。这个预设此前**完全没有测试覆盖** ——
+
+  写错一个插件名、或者误把 `dsh-tool-fs` 加进去，都不会有任何东西报错，直到用户装上才发现「Hub 竟然能改文件」。
+
+  三条钉死：① 插件名必须在已知有效名单里（标准预设里出现过的 = 宿主确实提供）；② **不能**有执行类工具（bash/pwsh/fs/fs-search）—— 那是 Hub 的全部意义；③ persona 必须写明「只做分派不做执行」「不许硬挑」（派错会话 = A 的事件落到 B 而 A 侧水位已推进 = 永久丢单）。
+
+  **注入验证过不是空转**：加进 `dsh-tool-fs`、把 `dsh-tool-schedule` 写成 `dsh-tool-schedul`、删掉 persona 的「只做分派」—— 三种注入各失败 1 条，还原后全过。
+
+### 说明
+
+- 预设**尚未安装到本机**（`cordis.patch.yml` 按铁律由用户执行）。代码侧已交付并验证，安装是独立的部署动作。
 ## [2.0.34] - 2026-12-02
 
 ### Fixed
