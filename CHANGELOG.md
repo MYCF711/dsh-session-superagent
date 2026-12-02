@@ -2,6 +2,24 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.34] - 2026-12-02
+
+### Fixed
+
+- **【Blocker】`hub_inbox` 的 drop/clear 会抹掉并发写入的事件**（双盲 B 组报，Lead 上次复现失败、这次精确复现）：
+
+  原实现用「入口读到的 `list` 快照」算出新列表，再整体替换（`unroutedReplace: true`）。
+  于是**读快照之后、写回之前**别人写进来的事件被整条抹掉 —— 实测 drop 后并发写入的 `CONCURRENT` 消失。
+
+  修复：新增 `unroutedMutator`，在**锁内**拿到 disk 的最新值才计算，与既有的 `modularMutator` 同构。
+
+  上次为什么没复现出来：我把"并发写入"放在了 `execute` **之前**，那时入口的 `readUnrouted()` 也能读到它，自然不丢。
+  真正的窗口在 execute 内部 —— 这个教训写进了测试注释。
+
+### 说明
+
+- 新测试先钉住**契约**（mutator 收到的 base 必须是磁盘最新值），而不是模拟时序。
+  旧实现根本不接受 mutator，所以拆掉支持后测试必然失败 —— **已注入验证**（`实际 null`），不是空转。
 ## [2.0.33] - 2026-12-02
 
 ### Added

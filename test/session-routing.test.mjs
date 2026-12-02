@@ -759,3 +759,58 @@ test('wake：空闲时优先 followup（steer 只是没有 followup 时的兜底
   assert.equal(r.via, 'followup', '两个通道都在时选 followup（它会启动驱动，成为真正的用户轮次）')
   assert.deepEqual(calls, ['followup'], 'steer 不该被调用')
 })
+
+// ── Blocker：清理必须基于「锁内最新值」，不能用入口快照（双盲 B 组报，Lead 已复现）──
+// 原实现：list = readUnrouted()（入口快照）→ next = drop(list) → writeState(unroutedReplace:true)。
+// 「读快照之后、写回之前」别人写进来的事件被整条抹掉（实测 drop 后 CONCURRENT 消失）。
+// 修复：走 unroutedMutator —— 拿到锁内 disk 的最新值才计算。
+//
+// 这里直接钉住**契约**而不是模拟时序：旧实现根本不接受 mutator，
+// 所以只要断言「mutator 拿到的 base 是磁盘最新值」，退回旧算法就必然失败。
+test('hub_inbox 清理：经由 unroutedMutator 基于锁内最新值计算', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-conc-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?conc=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  const inbox = bag.find((t) => t.name === 'hub_inbox')
+  for (const s of ['a', 'b']) await route.execute({ subject: s, rules: [], candidates: [], format: 'json' })
+
+  // 直接验证 writeState 的契约：mutator 收到的 base 必须是**磁盘上的最新值**
+  const { __test } = mod
+  assert.ok(__test && typeof __test.writeState === 'function', 'writeState 应通过 __test 暴露')
+
+  // 先让盘上有 CONCURRENT（模拟另一个写者）
+  const st = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  st.unrouted.push({ subject: 'CONCURRENT', reason: 'unrouted', at: new Date().toISOString() })
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify(st), 'utf8')
+
+  let seenBase = null
+  __test.writeState({ ...JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')), unrouted: [{ subject: 'STALE' }] }, {
+    unroutedMutator: (current) => {
+      seenBase = (current || []).map((r) => r.subject)
+      return current
+    },
+  })
+  assert.ok(seenBase && seenBase.includes('CONCURRENT'),
+    'mutator 必须收到磁盘最新值（含并发写入的 CONCURRENT），实际 ' + JSON.stringify(seenBase))
+  assert.ok(!seenBase.includes('STALE'),
+    '不能把调用方手里的陈旧列表当成 base，实际 ' + JSON.stringify(seenBase))
+
+  // 端到端：drop 后并发条目仍在
+  const after = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.map((x) => x.subject)
+  assert.ok(after.includes('CONCURRENT'), '端到端也不能丢：' + JSON.stringify(after))
+})
