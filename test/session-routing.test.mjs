@@ -279,3 +279,24 @@ test('快照生成把固定 NOW 传进渲染（不依赖今天几号）', async 
     assert.ok(/now:\s*NOW/.test(call), '每处都必须传 now: NOW，否则快照随日期漂移：\n' + call.slice(0, 160))
   }
 })
+
+// ── defer 原因不许被压成同一句 ─────────────────────────────────────
+// 用户实机截图里，面板只显示「等待中 · 会话正忙，下一轮重试」——
+// 而 `decideWake` 其实分得清「agent busy」与「N 个子任务在跑」。
+// 把具体原因扔掉、统一写一句话，客户就分不清该等、该去停子任务，还是这是别的问题。
+test('decideWake 的具体原因必须能被区分（不能被上层压成一句话）', async () => {
+  const { decideWake } = await import('../lib/watch.js')
+  const agentBusy = decideWake('running', { known: true, running: 0 })
+  const subagentBusy = decideWake('idle', { known: true, running: 3 })
+
+  assert.equal(agentBusy.ok, false)
+  assert.equal(subagentBusy.ok, false)
+  // 两条原因必须不同，否则上层只能给出一句含糊的「会话正忙」
+  assert.notEqual(agentBusy.reason, subagentBusy.reason, '两种忙碌的原因必须可区分')
+  assert.match(subagentBusy.reason, /子任务/, '子任务在跑要说出来')
+  assert.match(agentBusy.reason, /busy|正忙/, 'agent 状态要说出来')
+  // 都空闲才放行
+  assert.equal(decideWake('idle', { known: true, running: 0 }).ok, true)
+  // 子任务探测失败（known:false）不该把人挡在门外
+  assert.equal(decideWake('idle', { known: false, running: 0 }).ok, true)
+})

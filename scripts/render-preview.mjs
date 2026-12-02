@@ -110,6 +110,15 @@ const snapshot = {
   body: {
     sessionTitle: 'README 收尾与发布',
     sessionGoal: null,
+    // 未路由收件箱（服务端 2.0.12 起就有，面板 2.0.19 起显示）。
+    // 预览里给 2 条，才能同时演练「有未路由时的提示行」与 recent 的渲染。
+    unrouted: {
+      count: 2,
+      recent: [
+        { at: '2026-12-02T09:30:00.000Z', subject: 'channel:github repo:acme/unknown cause:issue', reason: 'unrouted', candidates: ['session-demo'] },
+        { at: '2026-12-02T09:40:00.000Z', subject: 'channel:gitee repo:acme/widgets cause:pr', reason: 'unrouted', candidates: [] },
+      ],
+    },
     modular: {
       actions: true, locale: 'zh',
       records: {
