@@ -2,19 +2,7 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [2.0.8] - 2026-12-02
-
-- **唤醒消息改标为注入语义**：`source.kind` 从 `user` 改为 `superagent-wake`。旧值会让会话把它当成人提问（判别「人说的 vs 注入」的插件会误判，参见 dsh-gokifu-compact 的 `injectionKind`）。
-- **只带使用者需要知道的事实**：`channel`（github/gitee，为后续 qq/飞书预留）+ `repo`（同会话守多个仓库时必须，否则模型不知道该看哪个）+ `cause`（issue/pr）。插件名、版本、主页属开发者排障信息，留在 `watch_status`/`watch_doctor`，不进模型上下文。
-- 新增 `test/wake-source.test.mjs`（7 条）：三种首行格式的 repo/cause 推导、PR 编号不得混进仓库名、认不出仓库不编造字段、无渠道不虚构 channel、真实 `wake` 发出消息的 source 断言（含「plugin/version/homepage 不得出现」反向断言）。
-
-## [2.0.7] - 2026-12-02
-
-- **修会话右栏五页签仍在**：`hidden` 判断写在 `hostSegmentedTabs` 提前 return 之后，真机宿主提供 `SegmentedTabs` 时 `SegTabs` 直接返回官方组件、宿主不认 `hidden`，于是右栏照旧顶出「总览/判定/触发/设置/房间」。提到最前短路；补一条用宿主 `SegmentedTabs` 夹具的回归（含「全局必须保留」反向断言）。
-- **最窄状态适配**：会话右栏左右内边距从 `clamp(24px,4vw,48px)` 收到 12px（331px 宽度下内容从 283px 增到 307px），列表与行内边距同步收紧、动作按钮允许换行。实测 331px 无横向溢出。
-- **右栏引导不再指向不可达页签**：会话作用域没有页签，「在『触发』页勾上『仅观察』」改为可行说法，避免引导失效。
-
-## [Unreleased]
+## [2.0.9] - 2026-12-02
 
 ### Added
 
@@ -37,6 +25,18 @@
   反向守卫三条：最后一条是对方 ⇒ 照常唤醒；查不到评论（权限/网络/探测失败）⇒ 保持唤醒
   （宁可多叫一次，不静默）；没有 `handled`（还没 ack）⇒ 不进守卫。
   实现只改本轮内存、**不写水位状态**，每轮最多一次批量查询；出问题时没有「状态被改坏」的次生故障。
+
+## [2.0.8] - 2026-12-02
+
+- **唤醒消息改标为注入语义**：`source.kind` 从 `user` 改为 `superagent-wake`。旧值会让会话把它当成人提问（判别「人说的 vs 注入」的插件会误判，参见 dsh-gokifu-compact 的 `injectionKind`）。
+- **只带使用者需要知道的事实**：`channel`（github/gitee，为后续 qq/飞书预留）+ `repo`（同会话守多个仓库时必须，否则模型不知道该看哪个）+ `cause`（issue/pr）。插件名、版本、主页属开发者排障信息，留在 `watch_status`/`watch_doctor`，不进模型上下文。
+- 新增 `test/wake-source.test.mjs`（7 条）：三种首行格式的 repo/cause 推导、PR 编号不得混进仓库名、认不出仓库不编造字段、无渠道不虚构 channel、真实 `wake` 发出消息的 source 断言（含「plugin/version/homepage 不得出现」反向断言）。
+
+## [2.0.7] - 2026-12-02
+
+- **修会话右栏五页签仍在**：`hidden` 判断写在 `hostSegmentedTabs` 提前 return 之后，真机宿主提供 `SegmentedTabs` 时 `SegTabs` 直接返回官方组件、宿主不认 `hidden`，于是右栏照旧顶出「总览/判定/触发/设置/房间」。提到最前短路；补一条用宿主 `SegmentedTabs` 夹具的回归（含「全局必须保留」反向断言）。
+- **最窄状态适配**：会话右栏左右内边距从 `clamp(24px,4vw,48px)` 收到 12px（331px 宽度下内容从 283px 增到 307px），列表与行内边距同步收紧、动作按钮允许换行。实测 331px 无横向溢出。
+- **右栏引导不再指向不可达页签**：会话作用域没有页签，「在『触发』页勾上『仅观察』」改为可行说法，避免引导失效。
 
 ## [2.0.6] - 2026-12-01
 
