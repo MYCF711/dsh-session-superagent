@@ -506,11 +506,14 @@ test('pushUnroutedDedup：同 subject+reason 只留一条并累计次数', async
   assert.notEqual(unroutedKey({ subject: 'a', reason: 'r' }), unroutedKey({ subject: 'a', reason: 'llm' }))
 
   let list = []
-  for (let i = 0; i < 10; i += 1) list = pushUnroutedDedup(list, { subject: 'noisy', reason: 'unrouted', at: 't' + i })
-  assert.equal(list.length, 1, '同一条不该刷屏成 10 条')
+  // 同一分钟内重复（真实场景：同一来源每分钟多次抖动），应按分钟粒度合并
+  for (let i = 0; i < 10; i += 1) {
+    list = pushUnroutedDedup(list, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:00:0' + (i % 10) + 'Z' })
+  }
+  assert.equal(list.length, 1, '同一分钟的同一条不该刷屏成 10 条')
   assert.equal(list[0].seenCount, 10, '要记下它其实来了 10 次')
   // 位置不变：不会因为反复出现而插队到最前
-  list = pushUnroutedDedup(list, { subject: 'other', reason: 'unrouted', at: 't9' })
+  list = pushUnroutedDedup(list, { subject: 'other', reason: 'unrouted', at: '2026-12-02T10:00:09Z' })
   assert.equal(list[0].subject, 'noisy', '先到的保持在原位')
 })
 
@@ -603,4 +606,29 @@ test('hub_inbox：能列出、能按 subject 移除、能清空、写操作要 c
   await route.execute({ subject: 'after-clear', rules: [], candidates: [], format: 'json' })
   const after = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.map((r) => r.subject)
   assert.deepEqual(after, ['after-clear'], '清空不应把收件箱弄坏')
+})
+
+// ── 去重不能误合并不同事件（Lead 自查发现的真缺陷）──────────────────
+// 第一版去重 key 只有 subject+reason：同一仓库下的 issue #1 与 #2 被当成同一事件合并，
+// 后者等于被静默丢弃 —— 收件箱存在的全部意义就是「绝不静默丢弃」。
+test('去重按事件身份：不同 issue 不合并，同分钟噪音仍合并', async () => {
+  const { pushUnroutedDedup } = await import('../lib/watch.js')
+  // 带事件标识：两条不同 issue，必须分开
+  let byId = []
+  byId = pushUnroutedDedup(byId, { subject: 'repo:acme/x', reason: 'unrouted', number: 1, at: '2026-12-02T10:00:00Z' })
+  byId = pushUnroutedDedup(byId, { subject: 'repo:acme/x', reason: 'unrouted', number: 2, at: '2026-12-02T10:00:00Z' })
+  assert.equal(byId.length, 2, '同一仓库的不同 issue 是两条事件，不能合并')
+
+  // 无标识但同一分钟：噪音应合并
+  let noisy = []
+  noisy = pushUnroutedDedup(noisy, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:00:01Z' })
+  noisy = pushUnroutedDedup(noisy, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:00:45Z' })
+  assert.equal(noisy.length, 1, '同一分钟内重复噪音应合并')
+  assert.equal(noisy[0].seenCount, 2)
+
+  // 无标识且跨分钟：也应是两条（不能无限合并）
+  let spread = []
+  spread = pushUnroutedDedup(spread, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:00:01Z' })
+  spread = pushUnroutedDedup(spread, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:05:01Z' })
+  assert.equal(spread.length, 2, '跨分钟的同类事件应分开记录（否则等于丢了时间信息）')
 })
