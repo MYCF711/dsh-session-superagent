@@ -90,3 +90,56 @@ test('link: 这类非版本声明不参与比较', () => {
   const r = run(home)
   assert.equal(r.code, 2, '没有可比的版本号时应跳过：' + r.out)
 })
+
+// ── file: 声明的 profile 也要查（2026-12-03 真机踩到）──────────────
+// 某个 profile 声明 `file:<本仓>`，node_modules 里却是**一个月前的陈旧副本**（0.10.12），
+// 而宿主加载的正是它 —— 于是 2.0.40～2.0.49 的所有修复都不生效。
+// 旧版本对 file: 直接 `continue` 跳过，于是「本机部署一致」永远是绿的。
+test('file: 声明的 profile 陈旧副本必须报出来（不能静默跳过）', () => {
+  const repoVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
+  const home = tempDir('zhuli-file-')
+  const prof = join(home, 'profiles', 'stale')
+  mkdirSync(join(prof, 'node_modules', PKG), { recursive: true })
+  // file: 指向本仓，但 node_modules 里塞一个很旧的版本
+  writeFileSync(join(prof, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-stale',
+    dependencies: { [PKG]: 'file:' + ROOT.split(String.fromCharCode(92)).join('/') },
+  }, null, 2), 'utf8')
+  writeFileSync(join(prof, 'node_modules', PKG, 'package.json'), JSON.stringify({ name: PKG, version: '0.10.12' }), 'utf8')
+
+  const r = run(home)
+  assert.equal(r.code, 1, 'file: 的陈旧副本必须判失败：' + r.out)
+  assert.match(r.out, /FAIL/)
+  assert.match(r.out, /陈旧副本/, '要说清它是陈旧副本，实际：' + r.out)
+  assert.ok(r.out.includes(repoVersion), '要报出仓库源版本')
+})
+
+test('file: 指向**别的仓库**时不参与比较（不误伤）', () => {
+  const home = tempDir('zhuli-other-')
+  const prof = join(home, 'profiles', 'other')
+  mkdirSync(join(prof, 'node_modules', PKG), { recursive: true })
+  writeFileSync(join(prof, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-other',
+    dependencies: { [PKG]: 'file:D:/别的仓库/dsh-session-superagent' },
+  }, null, 2), 'utf8')
+  writeFileSync(join(prof, 'node_modules', PKG, 'package.json'), JSON.stringify({ name: PKG, version: '0.9.275' }), 'utf8')
+
+  const r = run(home)
+  assert.equal(r.code, 2, '指向别的仓库时应 SKIP，不能判红：' + r.out)
+  assert.match(r.out, /SKIP/)
+})
+
+test('--fix 不得改写 file: 声明（会把链接改成固定版本号）', () => {
+  const home = tempDir('zhuli-nofix-')
+  const prof = join(home, 'profiles', 'stale')
+  mkdirSync(join(prof, 'node_modules', PKG), { recursive: true })
+  const decl = 'file:' + ROOT.split(String.fromCharCode(92)).join('/')
+  writeFileSync(join(prof, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-stale', dependencies: { [PKG]: decl },
+  }, null, 2), 'utf8')
+  writeFileSync(join(prof, 'node_modules', PKG, 'package.json'), JSON.stringify({ name: PKG, version: '0.10.12' }), 'utf8')
+
+  run(home, ['--fix'])
+  const after = JSON.parse(readFileSync(join(prof, 'package.json'), 'utf8'))
+  assert.equal(after.dependencies[PKG], decl, 'file: 声明必须原样保留，不能被写成 0.10.12')
+})
