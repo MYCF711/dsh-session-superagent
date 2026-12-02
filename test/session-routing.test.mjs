@@ -814,3 +814,39 @@ test('hub_inbox 清理：经由 unroutedMutator 基于锁内最新值计算', as
   const after = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted.map((x) => x.subject)
   assert.ok(after.includes('CONCURRENT'), '端到端也不能丢：' + JSON.stringify(after))
 })
+
+// ── 端到端：唤醒正文 → source.labels → subject → 规则命中 ──────────────
+// 这条链路以前是断的：标签抽不出来（2.0.38 修了 source 侧），
+// 但预设文档没告诉 Hub 拼 subject 时带上 labels，于是「按标签路由」照样命不中。
+// 这里把整条链路一次走完，任何一环断掉都会红。
+test('标签路由端到端：正文里的标签能一路走到规则命中', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  const mod = await import('../lib/index.js?label-e2e=' + Date.now())
+  const facts = mod.__test.wakeSourceFacts
+  // 反斜杠用 fromCharCode 构造，避免测试文件里的多层转义把它吃掉
+  const BS = String.fromCharCode(92)
+
+  const body = '【主理鱼】acme/widgets 有 1 条新动态\n'
+    + '- #42 (issue) 标签: p1, bug 指派: @x https://github.com/acme/widgets/issues/42'
+  const src = facts(body, 'github')
+  assert.equal(src.labels, 'p1,bug', 'source 侧要能抽出标签')
+
+  // 按预设文档指导拼 subject（能取到的段都带上）
+  const subject = [
+    'channel:' + src.channel,
+    'repo:' + src.repo,
+    'cause:' + src.cause,
+    src.labels ? 'labels:' + src.labels : null,
+  ].filter(Boolean).join(' ')
+  assert.ok(subject.includes('labels:p1,bug'), 'subject 要带上标签段：' + subject)
+
+  // 命中
+  const hit = resolveTarget({ subject, rules: [{ kind: 'pattern', match: 'labels:p1' + BS + 'b', sessionId: 's-p1' }], candidates: [] })
+  assert.equal(hit.targetSessionId, 's-p1', '标签规则必须命中')
+  assert.equal(hit.reason, 'pattern')
+
+  // 不误命中
+  const miss = resolveTarget({ subject, rules: [{ kind: 'pattern', match: 'labels:p9' + BS + 'b', sessionId: 's-p9' }], candidates: [] })
+  assert.equal(miss.targetSessionId, null, '别的标签不能误命中')
+  assert.equal(miss.reason, 'unrouted')
+})
