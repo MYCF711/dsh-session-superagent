@@ -230,7 +230,9 @@ test('hub_route：候选自动包含「已配置过的会话」（插件无法�
   mod.apply({
     tools: { register: (t) => bag.push(t) },
     webServer: { register: () => () => {} },
-    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id }) } : null),
+    // 以 session-c 身份调用：它是 o/b 那条分派守的 ownerSessionId。
+    // 候选从『与我有关的会话』反推，所以调用方必须真的相关（2.0.23 起收紧了防泄露）。
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'session-c' }), get: (id) => ({ id }) } : null),
     effect: (fn) => fn(), inject: () => {}, on() {},
   })
   const route = bag.find((t) => t.name === 'hub_route')
@@ -238,9 +240,11 @@ test('hub_route：候选自动包含「已配置过的会话」（插件无法�
   // 不传 candidates，靠状态反推
   const out = JSON.parse(await route.execute({ subject: 'x', rules: [{ kind: 'llm' }], format: 'json' }))
   assert.equal(out.reason, 'llm')
-  for (const id of ['session-a', 'session-b', 'session-c']) {
-    assert.ok(out.candidates.includes(id), '候选里必须有已配置过的会话 ' + id + '，实际 ' + JSON.stringify(out.candidates))
-  }
+  // 只该看到「与我有关」的：session-b 是我（session-c）派出去的，session-a 无关。
+  // 2.0.23 起候选不再是全量会话清单（那等于泄露别人 id），见下面的泄露测试。
+  assert.ok(out.candidates.includes('session-b'), '候选里要有自己派出去的 session-b：' + JSON.stringify(out.candidates))
+  assert.ok(!out.candidates.includes('session-a'), '无关会话不该出现：' + JSON.stringify(out.candidates))
+  assert.ok(!out.candidates.includes('session-c'), '不该把自己列进候选')
 
   // 调用方显式给的也要并进去，且不重复
   const out2 = JSON.parse(await route.execute({
@@ -409,4 +413,84 @@ test('hub_route：目标不可达时降级为未路由并留痕，不谎报已�
   const first = state.unrouted[0]
   assert.ok(first.rejectedTarget && first.rejectedTarget.sessionId, '要记下被拒的目标，便于事后排查')
   assert.ok(first.rejectedTarget.reason, '要记下拒绝原因')
+})
+
+// ── 收件箱并发合并（双盲 A 组 High，Lead 复现：4 进程各写 20 条只剩 24）──────
+test('writeState 合并：未路由收件箱按内容并集，不是后写者覆盖', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-merge-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  // 先落一份「盘上已有」的收件箱
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({
+    watchers: {},
+    unrouted: [
+      { at: '2026-12-02T01:00:00.000Z', subject: 'disk-a', reason: 'unrouted' },
+      { at: '2026-12-02T02:00:00.000Z', subject: 'disk-b', reason: 'unrouted' },
+    ],
+  }), 'utf8')
+
+  const bag = []
+  const mod = await import('../lib/index.js?mgmerge=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  await route.execute({ subject: 'mem-c', rules: [], candidates: [], format: 'json' })
+
+  const state = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  const subjects = (state.unrouted || []).map((r) => r.subject)
+  assert.ok(subjects.includes('disk-a'), '盘上原有条目不能被覆盖掉：' + JSON.stringify(subjects))
+  assert.ok(subjects.includes('disk-b'))
+  assert.ok(subjects.includes('mem-c'), '新写进去的也要在')
+})
+
+// ── 候选列表不能变成会话清单泄露通道（双盲 A 组 High）──────────────────
+// 以前 knownSessions() 无条件返回全部会话 id：任意会话调一次 hub_route
+// 就能拿到别人的 id（A 组实测 CAROL 拿到 ALICE/BOB）。
+test('hub_route 候选只含与自己有关系的会话，不泄露无关会话', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-scope-')
+  mkdirSync(dir, { recursive: true })
+  const base = {
+    provider: 'github', enabled: true, intervalSec: 60, cursor: null, seen: {}, lastReported: {},
+    cooldownMs: 0, ackLabel: 'x', priority: {}, executionMode: 'inline', kind: 'issue',
+  }
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers: {
+    'o/a#ALICE': { ...base, id: 'o/a#ALICE', repo: 'o/a', sessionId: 'ALICE' },
+    'o/b#BOB': { ...base, id: 'o/b#BOB', repo: 'o/b', sessionId: 'BOB', ownerSessionId: 'ALICE' },
+  } }), 'utf8')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const as = async (who) => {
+    const bag = []
+    const mod = await import('../lib/index.js?scope=' + who + '=' + Date.now())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: who }), get: (id) => ({ id, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    const r = bag.find((t) => t.name === 'hub_route')
+    const out = JSON.parse(await r.execute({ subject: 'x', rules: [{ kind: 'llm' }], candidates: [], format: 'json' }))
+    return out.candidates
+  }
+
+  const alice = await as('ALICE')
+  assert.ok(alice.includes('BOB'), 'ALICE 应能看到自己派出去的 BOB：' + JSON.stringify(alice))
+  assert.ok(!alice.includes('ALICE'), '不该把自己列进候选')
+  const carol = await as('CAROL')
+  assert.deepEqual(carol, [], '无关会话不该拿到任何别人的 id：' + JSON.stringify(carol))
 })
