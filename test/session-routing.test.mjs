@@ -704,3 +704,58 @@ test('/state 投影带 receipt：issue 与 PR 两条路径都要有', async () =
   const hits = (src.match(/receipt: receiptState\(w\)/g) || []).length
   assert.equal(hits, 2, 'issue 与 PR 两条投影都要带 receipt，实际 ' + hits + ' 处')
 })
+
+// ── 投递通道优先级与「忙时注入」的实际边界 ─────────────────────────
+// 文档说「忙时注入可能重复发送」，但那条从未验证过。这里把**能验证的部分**钉死：
+// 忙时根本走不到 steer —— wake() 在投递之前就被 decideWake 挡住。
+// 于是「改这道门」不是「让它更快」，而是「打开一条从没跑过的路径」。
+test('wake：会话忙时被 decideWake 挡住，steer 一次都不会被调用', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-busy-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const calls = []
+  const busy = { status: 'running', followup: () => calls.push('followup'), steer: () => calls.push('steer') }
+  const mod = await import('../lib/index.js?busy=' + Date.now())
+  mod.apply({
+    tools: { register: () => {} },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'busy-1' }), get: () => busy } : undefined),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const wake = mod.__test && mod.__test.wake
+  assert.equal(typeof wake, 'function', 'wake 必须通过 __test 暴露，否则这条断言无从验证')
+
+  const r = wake({ get: (n) => (n === 'agents' ? { get: () => busy } : undefined) }, 'busy-1', '【主理鱼】a/b 有 1 条新动态')
+  assert.equal(r.ok, false, '忙时必须拒绝')
+  assert.equal(r.busy, true)
+  assert.deepEqual(calls, [], '忙时一个投递通道都不该被调用（steer 也不行）')
+})
+
+test('wake：空闲时优先 followup（steer 只是没有 followup 时的兜底）', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-idle-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const calls = []
+  const idle = { status: 'idle', followup: () => calls.push('followup'), steer: () => calls.push('steer') }
+  const mod = await import('../lib/index.js?idle=' + Date.now())
+  mod.apply({
+    tools: { register: () => {} },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 's1' }), get: () => idle } : undefined),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const r = mod.__test.wake({ get: (n) => (n === 'agents' ? { get: () => idle } : undefined) }, 's1', '【主理鱼】a/b 有 1 条新动态')
+  assert.equal(r.ok, true)
+  assert.equal(r.via, 'followup', '两个通道都在时选 followup（它会启动驱动，成为真正的用户轮次）')
+  assert.deepEqual(calls, ['followup'], 'steer 不该被调用')
+})
