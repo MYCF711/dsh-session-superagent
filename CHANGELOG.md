@@ -2,6 +2,27 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.39] - 2026-12-03
+
+### Fixed
+
+- **标签路由的最后一环没接上**：2.0.38 让 `source` 能抽出 `labels: "p1,bug"`，但**预设文档与工具描述里的 subject 示例都不含 labels 段** ——
+
+  于是 Hub 按文档拼出来的 subject 里根本没有标签，规则写 `labels:p1` 照样永远命不中。抽得出、用不上。
+
+  现在：`docs/Hub中控预设-agent-preset.md` 的 subject 形状改成 `channel:<渠道> repo:<owner/name> cause:<issue|pr|repo> [labels:<a,b>]`，
+  并写明「取不到就不写，不要编」；`hub_route` 的工具描述同步补上 labels 示例。
+
+### Added
+
+- **端到端测试**：唤醒正文 → `source.labels` → 拼 subject → 规则命中，一条测试走完。任何一环断掉都会红。
+
+  注入验证：拆掉 `labels` 提取 → 测试失败（`source 侧要能抽出标签`）；还原 → 全过。
+
+### 说明
+
+- 中途我的验证脚本一度显示「命不中」，排查后发现是**测试脚本自己的转义问题**（`` 被 shell 吃掉变成 `labels:p1`），代码本身是对的。
+  测试里改用 `String.fromCharCode(92)` 构造反斜杠，彻底绕开多层转义。
 ## [2.0.38] - 2026-12-03
 
 ### Fixed

@@ -51,7 +51,12 @@
             你自己不读代码、不改文件、不执行命令 —— 你也没有这些工具。
 
             ## 每轮流程
-            1. 收集本轮待处理事件。subject 形如 `channel:github repo:owner/name cause:issue`。
+            1. 收集本轮待处理事件。subject 按这个形状拼（**能取到的段都要带上**）：
+               `channel:<渠道> repo:<owner/name> cause:<issue|pr|repo> [labels:<a,b>]`
+               - `labels` 段来自唤醒消息的 `source.labels`（插件已经把正文里的「标签: p1, bug」抽好了，
+                 形如 `"p1,bug"`）。取不到就不写这一段，不要编。
+               - 带上 labels 之后，规则就能写 `{kind:"pattern", match:"labels:p1\b", sessionId:"..."}` 精确命中；
+                 **不带 labels 的话「按标签路由」永远没法命中** —— 这条是实测过的坑（2.0.38）。
             2. 逐条调 `hub_route`，传入规则（有序数组，首个命中生效）：
                - `{kind:'explicit', sessionId}` —— 人工指定，最高优先
                - `{kind:'pattern', match:'<正则>', sessionId}` —— 按 subject 匹配
