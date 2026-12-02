@@ -18,6 +18,17 @@
       ]
     },
     {
+      "name": "hub_route",
+      "params": [
+        "candidates",
+        "format",
+        "record",
+        "rules",
+        "subject"
+      ],
+      "required": []
+    },
+    {
       "name": "repo_here",
       "params": [],
       "required": []
