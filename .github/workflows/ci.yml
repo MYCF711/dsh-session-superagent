@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 手动兜底：2026-12-03 实测过 GitHub Actions major_outage 期间 pull_request 事件完全不派发
+  # （三条分支 runs 全为 0，换全新分支重建 PR 仍然 0，而 push main 正常）。
+  # 没有这个入口时，本地跑完全部 5 步也无法让「CI 绿」这件事成立，只能干等平台恢复。
+  workflow_dispatch:
 
 # 顶层只读：job 需要写权限时再单独提权（默认权限可能是 write，这是最常见的过度授权）
 permissions:
