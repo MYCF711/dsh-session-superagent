@@ -2,6 +2,26 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.22] - 2026-12-02
+
+### Fixed（双盲 A 组发现，Lead 独立复现后修复）
+
+- **【Blocker】`hub_route` 谎报「已路由」，事件凭空消失**：只要规则命中就返回 `targetSessionId`，完全不校验目标能否投递；而 `watch_start` 会独立拒绝死会话 / `worker-*` / 超长 id。两条判据不一致 ⇒ 事件既不在收件箱、也没有任何 watcher，直接违反工具描述里的 never silently dropped。
+  现在加了 `unwakeableTargetReason()`，判据与 `watch_start` 完全一致；不可达 ⇒ 降级 `unrouted`、进收件箱、记录 `rejectedTarget: { sessionId, reason }`。
+- **【Blocker】用户正则无防护，可同步卡死宿主事件循环**：`lib/watch.js` 直接 `new RegExp(...).test(subject)`，无长度上限、无形态检查。`(a|a)*b` 配 24 个 `a` → 阻塞 **1107ms**、期间定时器 **0 次**触发（32 个 `a` 超 90 秒），宿主所有会话一起停摆。
+  纯函数里没有超时/线程，改做两道：`PATTERN_SUBJECT_MAX=512` 超长不喂正则；`RE_NESTED_QUANT` 拦 `(a+)+` 类嵌套量词；`RE_ALT_REPEAT` 拦 `(a|a)*` 类可空分支重复（第一版漏了这条，实测仍阻塞 1229ms）。修复后恶意正则 <2ms，正常正则仍命中。
+- **【High】`llm` 规则吞掉它后面的所有规则**：`lib/watch.js` 命中 `llm` 直接 `return`，导致 `[llm, explicit]` 里的 explicit 永不被求值。语义应为「前面都没命中才轮到 LLM」，改为记住候选池、继续扫描。
+
+### Added
+
+- **面板显示未路由事件**（2.0.19 内容）：`unrouted.count > 0` 时在页签下提示最近 3 条 subject 与时间。
+- **`Hub` 三栏布局**：会话 / Hub·分派 / 信息源，数据全部来自已有 `/state`，窄屏用容器查询降级两栏/单栏。
+- **双盲报告** `docs/报告-Hub双盲Debug.md`：A 组 8 缺陷（2 Blocker 已修、6 条如实记录未修）+ B 组代理失败改自审的完整说明。
+
+### 影响面
+
+- `lib/index.js` / `lib/watch.js` / `client.js`：**服务端改动需重载宿主；面板刷新即生效**。
+
 ## [2.0.21] - 2026-12-02
 
 > 采纳社区 PR #106（作者 @iJetLi），本地复现后合入并补实测证据。

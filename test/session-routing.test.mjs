@@ -300,3 +300,113 @@ test('decideWake 的具体原因必须能被区分（不能被上层压成一句
   // 子任务探测失败（known:false）不该把人挡在门外
   assert.equal(decideWake('idle', { known: false, running: 0 }).ok, true)
 })
+
+// ── 双盲 A 组发现的三个真缺陷（Lead 已独立复现，2026-12-02）────────────
+test('ReDoS：可空分支重复 / 嵌套量词不会同步卡死（曾阻塞 1107ms）', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  const cases = [
+    ['(a|a)*b', 'a'.repeat(24)],   // 可空分支重复
+    ['(a+)+b', 'a'.repeat(24)],    // 嵌套量词
+    ['(a*)*c', 'a'.repeat(24)],
+  ]
+  for (const [pattern, subject] of cases) {
+    const t0 = Date.now()
+    let ticks = 0
+    const timer = setInterval(() => { ticks += 1 }, 10)
+    const r = resolveTarget({ subject, rules: [{ kind: 'pattern', match: pattern, sessionId: 's1' }], candidates: ['s1'] })
+    const ms = Date.now() - t0
+    clearInterval(timer)
+    // 判据：不能长时间占住事件循环（正常应当在几毫秒内）
+    assert.ok(ms < 200, pattern + ' 阻塞了 ' + ms + 'ms（应 <200ms）')
+    assert.equal(r.targetSessionId, null, pattern + ' 应被当成不命中跳过')
+  }
+})
+
+test('正常正则仍然有效：防护不能把功能一起关掉', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  const ok = resolveTarget({
+    subject: 'repo:acme/widgets',
+    rules: [{ kind: 'pattern', match: '^repo:acme/', sessionId: 's1' }],
+    candidates: ['s1'],
+  })
+  assert.equal(ok.targetSessionId, 's1', '普通正则该命中还是要命中')
+  // 带分组的普通正则（非重复）也要能用
+  const grouped = resolveTarget({
+    subject: 'issue #42 bug',
+    rules: [{ kind: 'pattern', match: '(issue|pr) #\\d+', sessionId: 's2' }],
+    candidates: ['s2'],
+  })
+  assert.equal(grouped.targetSessionId, 's2', '分组但不重复的正则不该被误杀')
+})
+
+test('超长 subject 不喂给正则（外部输入不能无限长）', async () => {
+  const { resolveTarget, PATTERN_SUBJECT_MAX } = await import('../lib/watch.js')
+  const r = resolveTarget({
+    subject: 'a'.repeat(PATTERN_SUBJECT_MAX + 1),
+    rules: [{ kind: 'pattern', match: '^a+$', sessionId: 's1' }],
+    candidates: ['s1'],
+  })
+  assert.equal(r.targetSessionId, null, '超长 subject 按不命中处理')
+})
+
+test('llm 规则不能吞掉它后面的规则（曾导致 explicit 永不被求值）', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  // llm 写在前面、explicit 写在后面：explicit 必须仍能命中
+  const r = resolveTarget({
+    subject: 'x',
+    rules: [{ kind: 'llm' }, { kind: 'explicit', sessionId: 's9' }],
+    candidates: ['s1', 's9'],
+  })
+  assert.equal(r.targetSessionId, 's9', 'llm 之后的显式绑定必须可达')
+  assert.equal(r.reason, 'explicit')
+
+  // 只有 llm、没有别的规则时，仍然返回 llm 候选给预设
+  const only = resolveTarget({ subject: 'x', rules: [{ kind: 'llm' }], candidates: ['s1'] })
+  assert.equal(only.reason, 'llm')
+  assert.equal(only.targetSessionId, null, 'llm 级不做选择')
+})
+
+// ── Blocker 1：hub_route 不能谎报「已路由」────────────────────────────
+// 以前只要规则命中就返回 targetSessionId，完全不看目标能否投递；而 watch_start
+// 会独立拒绝死会话 / worker-* / 超长 id。两条判据不一致 ⇒ 事件既不在收件箱、
+// 也没有任何 watcher = 凭空消失，违反「绝不静默丢弃」。
+test('hub_route：目标不可达时降级为未路由并留痕，不谎报已路由', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-unreach-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?unreach=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    // 关键：任何会话都不存在（get 返回 undefined）
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: () => undefined } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  const cases = [
+    ['死会话', 'dead-session'],
+    ['worker', 'worker-abc'],
+    ['超长 id', 'x'.repeat(201)],
+  ]
+  for (const [label, sid] of cases) {
+    const out = JSON.parse(await route.execute({
+      subject: 'x', rules: [{ kind: 'explicit', sessionId: sid }], candidates: ['s1'], format: 'json',
+    }))
+    assert.equal(out.targetSessionId, null, label + ' 不可达时不该给出目标')
+    assert.equal(out.recorded, true, label + ' 必须记进收件箱（否则事件消失）')
+  }
+
+  const state = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  assert.equal((state.unrouted || []).length, 3, '三条都该在收件箱里')
+  const first = state.unrouted[0]
+  assert.ok(first.rejectedTarget && first.rejectedTarget.sessionId, '要记下被拒的目标，便于事后排查')
+  assert.ok(first.rejectedTarget.reason, '要记下拒绝原因')
+})

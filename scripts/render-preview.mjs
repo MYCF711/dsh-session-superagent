@@ -156,6 +156,24 @@ const snapshot = {
     gh: { ok: true, version: 'gh version 2.101.0' },
     credentials: { token: 'configured', sshKeyPath: 'none' },
     watchers: [
+      // 三栏要演练「多会话 / 多来源 / 跨会话分派」三种形态，所以预览给三条：
+      // s1 自守（github），s2 由 s1 分派过来的（gitee），s3 只有 owned 没有 received。
+      {
+        id: 'acme/widgets#s2', repo: 'acme/widgets', provider: 'gitee', sessionId: 's2', ownerSessionId: 's1',
+        intervalSec: 120, enabled: true, observe: false, title: '小组件', note: '',
+        lastPoll: iso(60000), lastWake: null, lastWakeCount: 0, lastAbsorbed: 0,
+        filters: { labels: [], ignoreLabels: [], skipBots: true, skipDrafts: true, skipClosed: true, onlyAssigned: false, assignee: null },
+        activeHours: null, isolated: false, workdir: null, lastWorktree: null,
+        deferReason: null, lastDeferred: null, cursor: null, seen: {},
+      },
+      {
+        id: 'MYCF711/dsh-go#s2', repo: 'MYCF711/dsh-go', sessionId: 's2',
+        intervalSec: 60, enabled: true, observe: false, title: 'dsh-go', note: '',
+        lastPoll: iso(30000), lastWake: null, lastWakeCount: 0, lastAbsorbed: 0,
+        filters: { labels: [], ignoreLabels: [], skipBots: true, skipDrafts: true, skipClosed: true, onlyAssigned: false, assignee: null },
+        activeHours: null, isolated: false, workdir: null, lastWorktree: null,
+        deferReason: null, lastDeferred: null, cursor: null, seen: {},
+      },
       {
         id: 'MYCF711/dsh-session-superagent#s1', repo: 'MYCF711/dsh-session-superagent', sessionId: 's1',
         intervalSec: 60, enabled: true, observe: false, title: 'README 收尾与发布', note: '把 0.8.x 的文档补齐',
