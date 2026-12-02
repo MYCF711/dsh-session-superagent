@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.16] - 2026-12-02
+
+### Added
+
+- **Hub 预设安装脚本**（`scripts/install-hub-preset.ps1` + `assets/hub-preset-snippet.yml`）：按 AGENTS 铁律 3，patch 不在会话里直接改，脚本只生成、不重启。
+  四步：备份并校验 SHA256 → 幂等插入（已装则跳过）→ YAML 结构自检（失败自动回滚）→ 打印回滚指令。
+
+### Fixed（脚本自身的三个真坑，都是在真实文件副本上跑出来的）
+
+- **PowerShell here-string 会改写 YAML 缩进** → 片段改从 `assets/hub-preset-snippet.yml` 读文件。
+- **脚本文件必须带 UTF-8 BOM**，否则 PowerShell 5.1 按 ANSI 读，中文报错信息全乱码。
+- **`Set-Content -Encoding UTF8` 会写 BOM 到输出文件**，BOM 落在 YAML 第一行会让 `- id:` 变成非法 token、整个 patch 加载失败 —— 这个坑最危险：脚本报「成功」但预设根本不加载。改用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
+
+### 已验证
+
+- 在真实 `cordis.patch.yml` 的副本上：片段 YAML 可解析（8 个插件全部有效）、幂等重跑不重复插、输出无 BOM、顶层条目 2→3。
+- 8 个包名逐个在 `preset-standard` 里核对存在。
+
+### 影响面
+
+- 新增脚本与素材，不改插件运行时代码。
+
 ## [2.0.15] - 2026-12-02
 
 ### Added

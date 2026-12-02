@@ -112,8 +112,32 @@
 **因此：这是一份按现有 `preset-standard` 的结构推导出的配置**，增量只在于
 （a）换成更窄的插件集，（b）persona 换成 Hub 的提示词。
 
-**最小验证成本**：粘贴 → 重启 → 新建会话看模式列表里有没有「Hub」；
-如果没有，看 `$DSH_HOME/logs/` 的启动日志里 `preset-hub` 有没有加载错误。约 2 分钟。
+**已验证的部分（2026-12-02，在真实 `cordis.patch.yml` 的副本上跑）**：
+
+- 片段 YAML 可解析：`id=preset-hub`、`config.id=hub`、`order=2`、**8 个插件**条目全部有效；
+- 8 个包名逐个在 `preset-standard` 里核对过，确实存在；
+- 安装脚本幂等：重复执行不会插第二次（顶层条目数保持 3）；
+- 输出文件**不带 BOM**（这是个真坑：`Set-Content -Encoding UTF8` 会写 BOM，
+  BOM 落在 YAML 第一行会让 `- id:` 变成非法 token，整个 patch 加载失败 —— 已改用
+  `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`）。
+
+**仍未验证**：宿主对 `plugins` 子集的校验规则（是否允许任意子集、`order` 是否必须唯一、
+未知 id 会报错还是忽略）—— 宿主代码在 208 MB `app.asar` 内，无法 grep。
+
+**最小验证成本**：跑安装脚本 → 重启 → 新建会话看模式列表里有没有「Hub」；约 2 分钟。
+
+---
+
+## 用脚本安装（推荐）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-hub-preset.ps1
+```
+
+脚本做四件事：**备份并校验哈希** → 幂等插入 → YAML 结构自检（失败自动回滚）→ 打印回滚指令。
+**它不重启 DSH**，重启由你自己决定。
+
+片段来自 `assets/hub-preset-snippet.yml`（不写在脚本里，避免 here-string 被 PowerShell 改写缩进）。
 
 如果加载失败，最可能的原因是插件 id 写错（我按 `preset-standard` 里的写法抄的，
 但没逐个核对包是否真实存在）。**回滚：删掉这段，重启即可。**
