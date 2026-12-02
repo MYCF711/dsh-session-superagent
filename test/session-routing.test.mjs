@@ -850,3 +850,26 @@ test('标签路由端到端：正文里的标签能一路走到规则命中', as
   assert.equal(miss.targetSessionId, null, '别的标签不能误命中')
   assert.equal(miss.reason, 'unrouted')
 })
+
+// ── deferReason 必须跟着报错更新（实测踩到的告警缺陷）───────────────
+// 面板按 deferReason 分档：'etag-stale' 这类属于「等待中」（灰），
+// 'session-missing' 这类才用警告色。实测本机有一条守的目标会话已消失 **1210 分钟**，
+// lastError 明明写着「会话已不在」，但 deferReason 还停在上一轮的 'etag-stale' ——
+// 于是面板把它渲染成温和的“还在等”，用户完全看不出这是条废守。
+test('setEntryError：带 code 时更新 deferReason，不带时清掉旧值', async () => {
+  const mod = await import('../lib/index.js?defer=' + Date.now())
+  const setErr = mod.__test.setEntryError
+  assert.equal(typeof setErr, 'function', 'setEntryError 要暴露给单测')
+
+  // 带 code：覆盖旧的温和分类
+  const e1 = { deferReason: 'etag-stale', lastError: null }
+  setErr(e1, '会话已不在', 'session-missing')
+  assert.equal(e1.deferReason, 'session-missing', '报错要覆盖上一轮的 deferReason')
+  assert.equal(e1.lastError, '会话已不在')
+  assert.ok(e1.lastErrorAt, '要记时间')
+
+  // 不带 code：旧值不能跨轮继续生效（否则又会渲染成“等待中”）
+  const e2 = { deferReason: 'etag-stale' }
+  setErr(e2, '其它错误')
+  assert.equal(e2.deferReason, undefined, '旧 deferReason 必须清掉，否则掩盖真实故障')
+})
