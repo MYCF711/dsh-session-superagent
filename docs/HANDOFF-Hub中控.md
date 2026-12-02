@@ -1,9 +1,26 @@
 # Hub 中控 · 交接状态（2026-12-03）
 
-> **发布状态：代码全部完成，卡在 GitHub Actions `major_outage`（外部阻塞，非代码问题）。**
+> **发布状态：已完成。**
 >
 > | 项 | 值 |
 > |---|---|
+> | `main` | `bfa3d344`，version **2.0.50** |
+> | tag | `v2.0.50` → `bfa3d344` |
+> | npm | `latest=2.0.50`，端点 200 |
+> | main CI | 双 Node success（run 46972948126） |
+> | 全量单测 | **1635/1635**、fail 0 |
+> | preflight | 40 项全部通过 |
+> | UI 体检 | 11/11 |
+> | 本机 profile | desktop / desktop-web / desktop-web-test 均为 2.0.50 |
+>
+> 2.0.40～2.0.50 共 11 个版本已全部发出。
+>
+> CI 阻塞的排查过程见 [HANDOFF-CI阻塞.md](./HANDOFF-CI阻塞.md)；
+> 本地怎么等价复刻 CI、哪些环境差异已核过，见 [CI-本地等价验证.md](./CI-本地等价验证.md)。
+>
+> 本文只记「做完了什么 / 还差什么 / 踩过什么坑」，细节见各 PR 与设计文档。
+
+---|---|
 > | `main` | 2.0.39（npm `latest=2.0.39`） |
 > | 待合并分支 | `release/2.0.42` → 版本已 bump 到 **2.0.49**，PR [#132](https://github.com/MYCF711/dsh-session-superagent/pull/132) |
 > | 全量单测 | **1632/1632**、fail 0 |
