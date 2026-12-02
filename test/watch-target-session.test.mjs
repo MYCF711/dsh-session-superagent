@@ -117,3 +117,86 @@ test('零配置建守：watcher 条目不写入 ownerSessionId（状态文件与
     '零配置路径不得写入 ownerSessionId —— 这是"轻量用户状态文件逐字段不变"的机器可验形式')
   assert.equal(entry.sessionId, 'session-self')
 })
+
+// ── 归属与越权（审计 R1 的反向用例 7 / 8）─────────────────────────────
+// 这批用例是审计打穿后补的：第一版只有 canManage 的"正向"没有"反向"，
+// 实测确认过两个真实缺陷（第三个会话能改别人的守；stop 会停错）。
+
+async function bootTools(sessionId, watchers) {
+  const dir = tempDir('zhuli-owner-' + sessionId + '-')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers }), 'utf8')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  const bag = []
+  const me = { id: sessionId }
+  const mod = await import('../lib/index.js?owner=' + sessionId + '=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? {
+      currentInitiator: () => me,
+      get: (id) => ({ id, status: 'idle' }),
+    } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const find = (name) => bag.find((t) => t.name === name)
+  const read = () => {
+    const { readFileSync } = require('node:fs')
+    return JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).watchers
+  }
+  return { dir, find, read, join, readFileSync: (await import('node:fs')).readFileSync }
+}
+
+const entryOf = (id, repo, sessionId, extra = {}) => ({
+  id, repo, provider: 'github', sessionId, kind: 'issue', enabled: true, intervalSec: 60,
+  cursor: null, seen: {}, lastReported: {}, cooldownMs: 0, ackLabel: '主理鱼:已处理',
+  priority: {}, executionMode: 'inline', ...extra,
+})
+
+test('用例8：第三者（既非接收方也非建守人）不许改别人的守', async () => {
+  const t = await bootTools('session-B', {
+    'acme/x#target-x': entryOf('acme/x#target-x', 'acme/x', 'target-x', { ownerSessionId: 'hub-a' }),
+  })
+  const start = t.find('watch_start')
+  const out = String(await start.execute({ repo: 'acme/x', targetSessionId: 'target-x', intervalSec: 600, format: 'json' }))
+  assert.match(out, /无权修改/, '必须拒绝并说明归属')
+  const w = JSON.parse(t.readFileSync(t.join(t.dir, 'watchers.json'), 'utf8')).watchers['acme/x#target-x']
+  assert.equal(w.intervalSec, 60, 'intervalSec 不得被改掉 —— 这是实测确认过的越权')
+  assert.equal(w.ownerSessionId, 'hub-a')
+})
+
+test('用例7：建守人（owner）能改自己派出去的守', async () => {
+  const t = await bootTools('hub-a', {
+    'acme/x#target-x': entryOf('acme/x#target-x', 'acme/x', 'target-x', { ownerSessionId: 'hub-a' }),
+  })
+  const start = t.find('watch_start')
+  const out = String(await start.execute({ repo: 'acme/x', targetSessionId: 'target-x', intervalSec: 600, format: 'json' }))
+  assert.doesNotMatch(out, /无权修改/)
+  const w = JSON.parse(t.readFileSync(t.join(t.dir, 'watchers.json'), 'utf8')).watchers['acme/x#target-x']
+  assert.equal(w.intervalSec, 600, 'owner 必须能改')
+})
+
+test('用例7/8：stop 必须停自己那条，不能停派给别人的那条', async () => {
+  const t = await bootTools('hub-a', {
+    'acme/dup#hub-a': entryOf('acme/dup#hub-a', 'acme/dup', 'hub-a'),
+    'acme/dup#target-y': entryOf('acme/dup#target-y', 'acme/dup', 'target-y', { ownerSessionId: 'hub-a' }),
+  })
+  const stop = t.find('watch_stop')
+  await stop.execute({ repo: 'acme/dup', format: 'json' })
+  const w = JSON.parse(t.readFileSync(t.join(t.dir, 'watchers.json'), 'utf8')).watchers
+  assert.equal(w['acme/dup#hub-a'].enabled, false, '自己的守必须被停掉（id 直查优先）')
+  assert.equal(w['acme/dup#target-y'].enabled, true, '派给别人的那条不得被误停')
+})
+
+test('用例8 补充：第三者 stop 也停不掉别人的守', async () => {
+  const t = await bootTools('session-B', {
+    'acme/secret#victim': entryOf('acme/secret#victim', 'acme/secret', 'victim'),
+  })
+  const stop = t.find('watch_stop')
+  const out = String(await stop.execute({ repo: 'acme/secret', format: 'json' }))
+  assert.match(out, /no watcher|error/i, '必须找不到/拒绝')
+  const w = JSON.parse(t.readFileSync(t.join(t.dir, 'watchers.json'), 'utf8')).watchers
+  assert.equal(w['acme/secret#victim'].enabled, true, '别人的守必须还在跑')
+})

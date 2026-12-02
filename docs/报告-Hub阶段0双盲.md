@@ -73,18 +73,41 @@ entry.sessionId === 'session-self'   ✅
 | `node scripts/audit-duplicate-copy.mjs` | PASS（开发中曾红 1 次：两处写了同一句说明，已抽成 `TARGET_SESSION_DESC` 常量） |
 | `node scripts/audit-readme-tests.mjs` | PASS（README 写 1549，实际 1549） |
 | `node scripts/check-docs.mjs` | 非 `tmp-artifacts/` 断链数 = **0**；`tmp-artifacts/` 是本机未跟踪历史目录，CI 无此目录 |
-| `DSH_SUPERAGENT_OFFLINE=1 node scripts/preflight.mjs --fast` | **40 PASS**，唯一 FAIL 为上述文档链接（非本改动引入） |
+| `DSH_SUPERAGENT_OFFLINE=1 node scripts/preflight.mjs --fast` | **41 PASS + 0 FAIL**（修 `check-docs` 扫描器之前是 40 PASS + 1 FAIL —— 那 1 项是 `tmp-artifacts/` 历史断链，已按 `.gitignore` 的 `tmp-*` 规则一并跳过） |
 | 契约快照 | 只多出 2 个 `targetSessionId`（工具 5、8），逐行确认无其它变化 |
 | CHANGELOG | 已在 `[Unreleased]` 补 `### Added` 段 |
 | README / AGENTS 基线数字 | 已同步 1549 |
 | 反向用例（仓库规矩：改唤醒逻辑必须加） | **有**：4 条拒绝分支 + 2 条等价性断言，共 10 条用例 |
 | commit message 与实际改动是否相符 | 相符；第三条 commit 明确写了「自查发现第一版多写字段」 |
 | 最小交付房间 | 未新增房、未新增文件（除测试）；只加 1 个函数 + 1 个可选参数 |
-| 影响面说明 | 已写：`lib/index.js` 属装配与轮询主体，服务端改动需重载宿主才生效 |
+| 影响面说明 | 首版**漏写**（审计指出 commit body 与 CHANGELOG 均无），已补 CHANGELOG「影响面」段 |
 
 **B 组结论**：未发现违规项。**Blocker / High / Medium / Low：0**。
 
 ---
+
+## 补记：本报告结论曾被独立审计推翻（2026-12-02 同期）
+
+上面 A/B 两组写的「Blocker / High：0」**不成立**。随后一个独立子代理（blind-b2）跑完了审计，
+打穿两条 **HIGH**，我已逐条复现确认为真并修复：
+
+| 缺陷 | 复现 | 修法 |
+|---|---|---|
+| **HIGH-1 越权改守** | 会话 B 既非接收方（`target-x`）也非建守人（`hub-a`），调 `watch_start({targetSessionId:'target-x', intervalSec:600})` 竟把别人的守从 60 改成 600 | 新增 `canManageWatcher(w, sid)`（`sessionId` 或 `ownerSessionId` 命中），issue/PR 两条工具路径都补归属校验 |
+| **HIGH-2 停错守** | Hub 对同一 repo 既自守又派发，`watch_stop` 停掉的是**派给别人**那条，自己的还在跑（与工具描述 "for the current session" 相反） | owner 反查改为**只在 id 直查全落空后**才用，不再压过直查 |
+
+**为什么我自己的 A 组没发现**：我只攻击了 `resolveSessionTarget` 这一个新函数，
+**没有攻击它被接入之后的完整路径**（建守/停守）。攻击面选窄了 —— 「新函数正确」不等于「接线后正确」。
+
+修复后补了 4 条反向用例（第三者不许改、owner 能改、stop 停自己那条、第三者停不掉别人的），
+全量 **1553/1553**，两条 HIGH 均已复验阻断。
+
+审计还指出三处我已改正的表述问题：
+- CHANGELOG 把**历史 `[Unreleased]` 残留**的 `### Fixed` 一起标进了 2.0.9（那条自我回显守卫 2.0.8 就有），已删除；
+- 「建完改不了、停不了」表述过强 —— 本版只打通**工具路径**，面板的跨会话写保护与"派出去的守的可见性"未改，已在 CHANGELOG 写明范围；
+- `AGENTS.md` 基线版本号仍是 2.0.8，已跟到 2.0.9。
+
+**结论更正**：本批**不是** 0 发现。两条 HIGH 由独立审计发现，本报告的 A 组未能发现它们。
 
 ## 未验（如实列出）
 
