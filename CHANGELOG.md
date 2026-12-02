@@ -2,6 +2,29 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.43] - 2026-12-03
+
+### Added
+
+- **钉住「ack 不等于结案」**（issue #82 的核心结论）。
+
+  回执四态早有测试，但**没有一条专门覆盖「acked 之后再来新事件」** —— 而这是 ack 语义的关键：
+  如果 `acked` 是终态，那么打一次「已处理」之后，后续事件就再也不唤醒了，
+  等于用回执把这条守悄悄关掉，直接违反「绝不静默丢弃」。
+
+  新测试覆盖四步：投递未 ack → `delivered-waiting`；ack 晚于投递 → `acked`；
+  **acked 之后又有新唤醒 → 必须回到 `delivered-waiting`**；投递失败 → `not-delivered`（单独一档）。
+
+  注入验证：把判据改成「只要有过 ack 就算已处理」→ 测试失败；还原 → 全过。
+
+### 顺带核实的真实数据（不是推测）
+
+按本机 14 条守的当前状态实算 `receiptState`：
+
+  `delivered-waiting: 3` / `acked: 8` / `idle: 3`
+
+`receiptState` 是**算出来的**、不落盘（状态文件里没有这个字段，也没有 `lastAcked` 之外的冗余），
+这是对的设计 —— 派生值落盘会和 `lastWake` / `lastAcked` 打架。
 ## [2.0.42] - 2026-12-03
 
 ### Fixed

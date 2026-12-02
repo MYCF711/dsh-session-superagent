@@ -963,3 +963,28 @@ test('hub_route：目标不可达时返回 rejectedTarget 说明原因', async (
   const txt = await route.execute({ subject: 'e2', rules: [{ kind: 'explicit', sessionId: 'gone' }], candidates: ['alive'] })
   assert.match(String(txt), /不可达/, '文本输出要说明降级原因，实际：' + txt)
 })
+
+// ── ack 不等于结案（issue #82 的核心结论）──────────────────────────
+// 「已处理」只是说这一批处理过了，不是这条守结束了。
+// 现有回执测试覆盖了四态，但**没有一条专门钉住「acked 之后再来新事件要能重新变成待收」** ——
+// 而这是 ack 语义的关键：如果 acked 是终态，回执一打，后续事件就再也不唤醒了。
+test('receiptState：acked 之后的新唤醒必须回到 delivered-waiting（ack 不是终态）', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-03T00:00:00Z')
+
+  // 1) 投递后、还没 ack
+  const delivered = { lastWake: '2026-12-02T23:00:00Z', lastAcked: null }
+  assert.equal(receiptState(delivered, now).state, 'delivered-waiting')
+
+  // 2) ack 晚于投递 → 已处理
+  const acked = { lastWake: '2026-12-02T23:00:00Z', lastAcked: { at: '2026-12-02T23:30:00Z' } }
+  assert.equal(receiptState(acked, now).state, 'acked')
+
+  // 3) 又来一次新唤醒（lastWake 晚于旧 ack）→ 必须回到待收，不能还显示“已处理”
+  const again = { lastWake: '2026-12-02T23:50:00Z', lastAcked: { at: '2026-12-02T23:30:00Z' } }
+  assert.equal(receiptState(again, now).state, 'delivered-waiting',
+    'acked 若是终态，打一次回执后后续事件就永远不唤醒了 —— 这直接违反「绝不静默丢弃」')
+
+  // 4) 投递失败要单独一档，不能混进“等待中”
+  assert.equal(receiptState({ lastWake: 'failed: 网络错误' }, now).state, 'not-delivered')
+})
