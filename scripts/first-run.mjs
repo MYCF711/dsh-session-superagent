@@ -67,6 +67,9 @@ say('本轮选中：' + listed.map((item) => '#' + item.number + ' ' + item.titl
 say('')
 say('===== 3. 唤醒消息（客户会读到的原文）=====')
 const text = formatWatchText(REPO, listed, {
+  // 必须用夹具里的固定 NOW，不能用真实时钟：否则「躺了 N 天」会随今天日期漂移，
+  // 快照就变成「今天跑是这个结果、明天跑是另一个结果」的 flaky 门禁。
+  now: NOW,
   more: rest.length,
   restNumbers: rest.map((item) => item.number),
   goal: '让客户的问题当天有回应',
@@ -86,6 +89,7 @@ say('')
 say('===== 3b. 有跳过时的同一条消息 =====')
 // 这条分支以前从没被演练过：一直传空 skippedReasons，于是"累计冒充本轮"的 bug 藏了很久
 const skippedText = formatWatchText(REPO, listed, {
+  now: NOW,
   changedTotal: 7,
   batchLimit: listed.length,
   skippedReasons: { '已关闭': 2, '机器人': 1, '已 ack': 1 },

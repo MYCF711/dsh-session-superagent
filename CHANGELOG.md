@@ -2,6 +2,19 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.18] - 2026-12-02
+
+### Fixed
+
+- **文案快照会随日期漂移（flaky 门禁）**：`first-run.mjs` 用固定 `NOW`（2026-11-02）造夹具，但 `stalenessNote` 没用传入的 `now`、退回 `Date.now()`，于是「今天」减「夹具日期」恰好产生「躺了 30 天」，**被写进了快照基准**。换一天跑、或第三方跑 CI 就会红。
+  修法：`lib/watch.js` 的渲染行与优先级权重都把 `options.now` 传进 `stalenessNote`；`first-run.mjs` 两处 `formatWatchText` 补 `now: NOW`。
+- 修完后快照里「躺了 30 天」消失 —— 夹具条目实际只有 12 / 90 分钟，本来就不该显示。这也反证原先是 bug 而非预期。
+- 补 2 条测试：`stalenessNote` 必须跟着传入的 `now` 变；`first-run.mjs` 每处 `formatWatchText` 必须传 `now: NOW`。
+
+### 影响面
+
+- 改 `lib/watch.js` 的参数透传：**服务端改动，需重载宿主才生效**。运行时行为不变（真实路径 `options.now` 缺省时仍用当前时间）。
+
 ## [2.0.17] - 2026-12-02
 
 ### 回执通道：实测确认「不需要新造代码」

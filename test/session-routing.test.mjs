@@ -252,3 +252,30 @@ test('hub_route：候选自动包含「已配置过的会话」（插件无法�
   assert.ok(out2.candidates.includes('session-extra'), '显式候选必须保留')
   assert.equal(out2.candidates.filter((v) => v === 'session-a').length, 1, '去重')
 })
+
+// ── 快照时间必须可注入（否则门禁随日期漂移）───────────────────────
+// 实测过的事故：`first-run.mjs` 用固定 NOW 造夹具（2026-11-02），但
+// `stalenessNote` 没用传入的 now、退回 Date.now()，于是「今天 2026-12-02」
+// 减「夹具 2026-11-02」正好 = 30 天，快照里凭空多出「躺了 30 天」。
+// 这条 bug 被写进了快照基准，导致第三方跑 CI 换个日期就红。
+test('stalenessNote 用传入的 now，不退回真实时钟', async () => {
+  const { stalenessNote } = await import('../lib/gh-format.js')
+  // 一个「60 天没动」的条目
+  const item = { state: 'open', updated_at: '2026-01-01T00:00:00.000Z' }
+  const fixedNow = Date.parse('2026-03-02T00:00:00.000Z') // 正好 60 天
+  const withNow = stalenessNote(item, { now: fixedNow })
+  assert.match(withNow, /躺了 60 天/, '传入 now 时必须按它算：' + withNow)
+  // 同一条目、不同 now ⇒ 结果必须跟着变（证明真的用了参数，不是碰巧）
+  const laterNow = Date.parse('2026-03-12T00:00:00.000Z') // 70 天
+  assert.match(stalenessNote(item, { now: laterNow }), /躺了 70 天/)
+})
+
+test('快照生成把固定 NOW 传进渲染（不依赖今天几号）', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../scripts/first-run.mjs', import.meta.url), 'utf8')
+  const calls = src.match(/formatWatchText\([^)]*\{[\s\S]*?\}\)/g) || []
+  assert.ok(calls.length >= 2, '至少两处 formatWatchText 调用')
+  for (const call of calls) {
+    assert.ok(/now:\s*NOW/.test(call), '每处都必须传 now: NOW，否则快照随日期漂移：\n' + call.slice(0, 160))
+  }
+})
