@@ -35,6 +35,10 @@ npm publish
 # 7) 同步到本机安装副本（用户重启后生效）
 node scripts/sync-profile.mjs
 
+# 7b) 对齐 profile 的版本声明 —— sync-profile 直接重建硬链接，**绕过 pnpm 的版本声明**，
+#     文件是新的、声明还停在旧值；不补这一步，下次 pnpm install 会静默降级回旧版。
+node scripts/check-profile-version.mjs --fix
+
 # 8) 看 CI 有没有绿（PR 会跳过维护一致性，main 上必须绿）
 gh run list --workflow ci --limit 3
 ```

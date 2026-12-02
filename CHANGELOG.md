@@ -2,6 +2,29 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.33] - 2026-12-02
+
+### Added
+
+- 新增 `scripts/check-profile-version.mjs`：检查本机 profile 的**版本声明与实装是否一致**。
+
+  盯的是一个**每次发版都会复发**的坑（两天内实际复发两次）：`sync-profile --repair` 直接重建硬链接，**绕过 pnpm 的版本声明** —— 文件是新的、声明停在旧值。
+
+  后果不是立刻坏，而是**下次 `pnpm install` 静默降级**回声明里的旧版：用户以为在跑新版，其实跑的是旧版，且没有任何报错。
+
+  `--fix` 只改声明，不动 `node_modules`，不用重启。
+
+### Changed
+
+- `UPDATING.md` 发版流程加**第 7b 步**：`sync-profile` 之后必须跑 `check-profile-version.mjs --fix`。不补这一步，上面那个坑一定复发。
+
+- 新增 `npm run check:profile-version` / `npm run fix:profile-version`。
+
+### 说明
+
+- 这个检查**不进 CI**：它查的是「这台机器装得对不对」，换台机器 clone 下来结论不同。混进仓库门禁会让别人莫名报红。没 profile 目录时按 SKIP（退出码 2）处理，不算失败。
+
+- 6 条测试覆盖：一致/漂移/--fix/幂等/无 profile/link: 声明。**注入缺陷验证过这些测试确实会红**（不是空转）。
 ## [2.0.32] - 2026-12-02
 
 ### 验证并固化：投递通道优先级与「忙时注入」的实际边界
