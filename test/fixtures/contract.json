@@ -69,7 +69,8 @@
         "maxWakesPerHour",
         "observe",
         "repo",
-        "sessionMaxWakes"
+        "sessionMaxWakes",
+        "targetSessionId"
       ],
       "required": [
         "repo"
@@ -118,6 +119,7 @@
         "repo",
         "resume",
         "sessionMaxWakes",
+        "targetSessionId",
         "workdir"
       ],
       "required": []
