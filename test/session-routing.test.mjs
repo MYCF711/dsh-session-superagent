@@ -115,11 +115,13 @@ test('pushUnrouted：追加到末尾，不改入参', () => {
 })
 
 test('pushUnrouted：超出上限丢最旧的，不是最新的', () => {
-  const many = Array.from({ length: UNROUTED_MAX }, (_, i) => ({ at: 't' + i }))
-  const after = pushUnrouted(many, { at: 'latest' })
+  // 用真实时间戳：截断按 `at` 排序丢最旧，假串（'t10' < 't2'）会排错
+  const stamp = (i) => new Date(Date.UTC(2026, 11, 2, 10, 0, i)).toISOString()
+  const many = Array.from({ length: UNROUTED_MAX }, (_, i) => ({ at: stamp(i) }))
+  const after = pushUnrouted(many, { at: stamp(UNROUTED_MAX) })
   assert.equal(after.length, UNROUTED_MAX, '长度封顶')
-  assert.equal(after[after.length - 1].at, 'latest', '最新必须保留')
-  assert.equal(after[0].at, 't1', '丢掉的是最旧那条（t0 没了）')
+  assert.ok(after.some((r) => r.at === stamp(UNROUTED_MAX)), '最新必须保留')
+  assert.ok(!after.some((r) => r.at === stamp(0)), '丢掉的是最旧那条')
 })
 
 test('pushUnrouted 的容量必须明显大于 filteredLog 的 5 条', () => {
@@ -613,11 +615,19 @@ test('hub_inbox：能列出、能按 subject 移除、能清空、写操作要 c
 // 后者等于被静默丢弃 —— 收件箱存在的全部意义就是「绝不静默丢弃」。
 test('去重按事件身份：不同 issue 不合并，同分钟噪音仍合并', async () => {
   const { pushUnroutedDedup } = await import('../lib/watch.js')
-  // 带事件标识：两条不同 issue，必须分开
-  let byId = []
-  byId = pushUnroutedDedup(byId, { subject: 'repo:acme/x', reason: 'unrouted', number: 1, at: '2026-12-02T10:00:00Z' })
-  byId = pushUnroutedDedup(byId, { subject: 'repo:acme/x', reason: 'unrouted', number: 2, at: '2026-12-02T10:00:00Z' })
-  assert.equal(byId.length, 2, '同一仓库的不同 issue 是两条事件，不能合并')
+  // 不同 issue 靠 **subject 自己带编号** 区分（subject 就是调用方给的事件标识）：
+  // `repo:acme/x#42` 与 `repo:acme/x#43` 天然不同。
+  let byIssue = []
+  byIssue = pushUnroutedDedup(byIssue, { subject: 'repo:acme/x#42', reason: 'unrouted', at: '2026-12-02T10:00:00Z' })
+  byIssue = pushUnroutedDedup(byIssue, { subject: 'repo:acme/x#43', reason: 'unrouted', at: '2026-12-02T10:00:00Z' })
+  assert.equal(byIssue.length, 2, 'subject 带编号时，不同 issue 必须分开')
+
+  // 而同一 subject（调用方只给到仓库级）本就是「同一来源的连续动静」，合并是对的
+  let byRepo = []
+  byRepo = pushUnroutedDedup(byRepo, { subject: 'repo:acme/x', reason: 'unrouted', at: '2026-12-02T10:00:00Z' })
+  byRepo = pushUnroutedDedup(byRepo, { subject: 'repo:acme/x', reason: 'unrouted', at: '2026-12-02T10:00:01Z' })
+  assert.equal(byRepo.length, 1, '同 subject 应合并（去重身份不含时间）')
+  assert.equal(byRepo[0].seenCount, 2)
 
   // 无标识但同一分钟：噪音应合并
   let noisy = []
@@ -626,9 +636,11 @@ test('去重按事件身份：不同 issue 不合并，同分钟噪音仍合并'
   assert.equal(noisy.length, 1, '同一分钟内重复噪音应合并')
   assert.equal(noisy[0].seenCount, 2)
 
-  // 无标识且跨分钟：也应是两条（不能无限合并）
+  // 同一 subject 跨时间：应合并为一条（去重身份不含时间）。
+  // 带时间会让同一条事件的每次出现都变成新条目 —— 去重完全失效（实测隔一分钟就是 2 条）。
   let spread = []
   spread = pushUnroutedDedup(spread, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:00:01Z' })
   spread = pushUnroutedDedup(spread, { subject: 'noisy', reason: 'unrouted', at: '2026-12-02T10:05:01Z' })
-  assert.equal(spread.length, 2, '跨分钟的同类事件应分开记录（否则等于丢了时间信息）')
+  assert.equal(spread.length, 1, '同一 subject 的重复动静应合并')
+  assert.equal(spread[0].seenCount, 2)
 })
