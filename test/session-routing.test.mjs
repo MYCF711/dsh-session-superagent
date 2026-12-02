@@ -1,0 +1,209 @@
+// 寻址纯函数与未路由收件箱（Hub 阶段 1）
+//
+// 这个房回答一个问题：「一条守该不该叫醒、叫醒谁」。与 `decideWake` / `filterReason`
+// 属同一个变化原因，所以放在 `lib/watch.js`，不另开文件。
+//
+// 两条必须锁死的契约：
+// 1. **纯函数**：不读 env、不联网、不改入参 —— 写错一条规则不该让整个轮询停摆；
+// 2. **未命中不静默丢弃**：返回 `unrouted`，由调用方进收件箱；不能塞 `filteredLog`
+//    （那只有 5 条滑动窗口，三轮就被挤没）。
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { resolveTarget, pushUnrouted, UNROUTED_MAX } from '../lib/watch.js'
+
+const CANDIDATES = ['session-a', 'session-b']
+
+test('空规则：返回 unrouted，且候选原样透出（零配置不影响旧行为）', () => {
+  const r = resolveTarget({ subject: 'repo:acme/x', rules: [], candidates: CANDIDATES })
+  assert.equal(r.targetSessionId, null)
+  assert.equal(r.reason, 'unrouted')
+  assert.deepEqual(r.candidates, CANDIDATES, '候选必须透出，否则预设无从选择')
+})
+
+test('显式绑定优先于一切，且不看 subject', () => {
+  const r = resolveTarget({
+    subject: '完全没关系的字符串',
+    rules: [
+      { kind: 'pattern', match: 'acme', sessionId: 'session-b' },
+      { kind: 'explicit', sessionId: 'session-a' },
+    ],
+    candidates: CANDIDATES,
+  })
+  assert.equal(r.targetSessionId, 'session-a', '人工决定的优先级最高')
+  assert.equal(r.reason, 'explicit')
+})
+
+test('正则命中返回对应会话；顺序敏感（首个命中即返回）', () => {
+  const rules = [
+    { id: 'first', kind: 'pattern', match: '^repo:acme/', sessionId: 'session-a' },
+    { id: 'second', kind: 'pattern', match: 'acme', sessionId: 'session-b' },
+  ]
+  const r = resolveTarget({ subject: 'repo:acme/x', rules, candidates: CANDIDATES })
+  assert.equal(r.targetSessionId, 'session-a')
+  assert.equal(r.ruleId, 'first', '必须暴露命中的是哪条规则，否则出事无法追溯')
+})
+
+test('坏正则被跳过而不是抛错（一条写错的规则不该让轮询停摆）', () => {
+  const rules = [
+    { id: 'broken', kind: 'pattern', match: '([', sessionId: 'session-a' },
+    { id: 'good', kind: 'pattern', match: 'acme', sessionId: 'session-b' },
+  ]
+  const r = resolveTarget({ subject: 'repo:acme/x', rules, candidates: CANDIDATES })
+  assert.equal(r.targetSessionId, 'session-b', '坏规则跳过，后面的继续匹配')
+})
+
+test('正则不命中时继续往下走，最终 unrouted', () => {
+  const r = resolveTarget({
+    subject: 'repo:other/y',
+    rules: [{ kind: 'pattern', match: '^repo:acme/', sessionId: 'session-a' }],
+    candidates: CANDIDATES,
+  })
+  assert.equal(r.targetSessionId, null)
+  assert.equal(r.reason, 'unrouted')
+})
+
+test('llm 级只透出候选、不做选择（房不调模型）', () => {
+  const r = resolveTarget({
+    subject: 'repo:acme/x',
+    rules: [{ kind: 'llm', candidates: CANDIDATES }],
+    candidates: CANDIDATES,
+  })
+  assert.equal(r.targetSessionId, null, '房不得替预设做选择')
+  assert.equal(r.reason, 'llm')
+  assert.deepEqual(r.candidates, CANDIDATES)
+})
+
+test('规则里 sessionId 为空/空白时跳过该条，不返回空目标', () => {
+  for (const bad of ['', '   ', null, undefined]) {
+    const r = resolveTarget({
+      subject: 'repo:acme/x',
+      rules: [{ kind: 'pattern', match: 'acme', sessionId: bad }],
+      candidates: CANDIDATES,
+    })
+    assert.equal(r.targetSessionId, null, 'sessionId=' + JSON.stringify(bad) + ' 不该被当成目标')
+    assert.equal(r.reason, 'unrouted')
+  }
+})
+
+test('规则数组里的 null / 非对象被跳过，不炸', () => {
+  const r = resolveTarget({ subject: 'x', rules: [null, 42, 'str', { kind: 'explicit', sessionId: 'session-a' }], candidates: CANDIDATES })
+  assert.equal(r.targetSessionId, 'session-a')
+})
+
+test('候选里的空值被过滤', () => {
+  const r = resolveTarget({ subject: 'x', rules: [], candidates: ['a', '', '  ', null, 'b'] })
+  assert.deepEqual(r.candidates, ['a', 'b'])
+})
+
+test('纯函数：不修改入参（rules / candidates 原样）', () => {
+  const rules = [{ kind: 'pattern', match: 'acme', sessionId: 'session-a' }]
+  const candidates = [...CANDIDATES]
+  const rulesSnapshot = JSON.stringify(rules)
+  resolveTarget({ subject: 'repo:acme/x', rules, candidates })
+  assert.equal(JSON.stringify(rules), rulesSnapshot, 'rules 不得被改')
+  assert.deepEqual(candidates, CANDIDATES, 'candidates 不得被改')
+})
+
+// ── 未路由收件箱 ──────────────────────────────────────────────
+test('pushUnrouted：追加到末尾，不改入参', () => {
+  const before = [{ at: 't1' }]
+  const after = pushUnrouted(before, { at: 't2' })
+  assert.equal(before.length, 1, '入参不得被改（纯函数）')
+  assert.equal(after.length, 2)
+  assert.equal(after[after.length - 1].at, 't2', '新的在末尾')
+})
+
+test('pushUnrouted：超出上限丢最旧的，不是最新的', () => {
+  const many = Array.from({ length: UNROUTED_MAX }, (_, i) => ({ at: 't' + i }))
+  const after = pushUnrouted(many, { at: 'latest' })
+  assert.equal(after.length, UNROUTED_MAX, '长度封顶')
+  assert.equal(after[after.length - 1].at, 'latest', '最新必须保留')
+  assert.equal(after[0].at, 't1', '丢掉的是最旧那条（t0 没了）')
+})
+
+test('pushUnrouted 的容量必须明显大于 filteredLog 的 5 条', () => {
+  assert.ok(UNROUTED_MAX >= 20, '收件箱是给人处理的队列，不能是 5 条调试窗口')
+})
+
+test('pushUnrouted：非数组入参当空数组处理', () => {
+  assert.equal(pushUnrouted(null, { at: 'x' }).length, 1)
+  assert.equal(pushUnrouted(undefined, { at: 'x' }).length, 1)
+})
+
+// ── hub_route 工具端到端：判定 + 收件箱落盘 ──────────────────────────
+test('hub_route：命中返回目标，未命中记进收件箱且能在状态里读到', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { readFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-hubroute-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+
+  const bag = []
+  const me = { id: 'hub-a' }
+  const mod = await import('../lib/index.js?hubroute=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => me, get: (id) => ({ id, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  assert.ok(route, 'hub_route 必须已注册')
+
+  // 命中
+  const hit = JSON.parse(await route.execute({
+    subject: 'repo:acme/x',
+    rules: [{ kind: 'pattern', match: 'acme', sessionId: 'session-a' }],
+    candidates: ['session-a'],
+    format: 'json',
+  }))
+  assert.equal(hit.targetSessionId, 'session-a')
+  assert.equal(hit.recorded, false, '命中不该进收件箱')
+
+  // 未命中 → 落盘
+  const miss = JSON.parse(await route.execute({
+    subject: 'repo:other/y',
+    rules: [{ kind: 'pattern', match: 'acme', sessionId: 'session-a' }],
+    candidates: ['session-a', 'session-b'],
+    format: 'json',
+  }))
+  assert.equal(miss.targetSessionId, null)
+  assert.equal(miss.recorded, true, '未路由必须记进收件箱（绝不静默丢弃）')
+
+  const state = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  assert.ok(Array.isArray(state.unrouted), '状态里必须有 unrouted 数组')
+  assert.equal(state.unrouted.length, 1)
+  const row = state.unrouted[0]
+  assert.equal(row.subject, 'repo:other/y', '要记下当时的 subject，否则事后无法判断规则缺什么')
+  assert.deepEqual(row.candidates, ['session-a', 'session-b'], '要记下当时的候选')
+  assert.ok(row.at, '要有时间')
+})
+
+test('hub_route：record=false 时只判定、不落记录', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = process.env.DSH_SUPERAGENT_STATE
+  const before = (() => {
+    try { return (JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted || []).length } catch { return 0 }
+  })()
+  const bag = []
+  const mod = await import('../lib/index.js?hubroute2=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (id) => ({ id }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  const out = JSON.parse(await route.execute({ subject: 'x', rules: [], candidates: [], record: false, format: 'json' }))
+  assert.equal(out.reason, 'unrouted')
+  assert.equal(out.recorded, false, 'record=false 不得落记录')
+  const after = (() => {
+    try { return (JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8')).unrouted || []).length } catch { return 0 }
+  })()
+  assert.equal(after, before, '收件箱条数不得变化')
+})
