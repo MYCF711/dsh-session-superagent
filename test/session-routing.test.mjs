@@ -409,10 +409,16 @@ test('hub_route：目标不可达时降级为未路由并留痕，不谎报已�
   }
 
   const state = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
-  assert.equal((state.unrouted || []).length, 3, '三条都该在收件箱里')
-  const first = state.unrouted[0]
-  assert.ok(first.rejectedTarget && first.rejectedTarget.sessionId, '要记下被拒的目标，便于事后排查')
-  assert.ok(first.rejectedTarget.reason, '要记下拒绝原因')
+  const inbox = state.unrouted || []
+  // 判据用「三条被拒目标各自都在」而不是「长度恰好等于 3」：
+  // 收件箱是合并写（内容并集），目录里若已有别的条目，长度不是这个测试能独占的量。
+  // CI 上就因为这个过严的断言红过一次（本机顺序跑通、并行跑不通）。
+  const rejected = inbox.map((r) => r.rejectedTarget && r.rejectedTarget.sessionId).filter(Boolean)
+  for (const sid of ['dead-session', 'worker-abc', 'x'.repeat(201)]) {
+    assert.ok(rejected.includes(sid), '被拒目标 ' + sid.slice(0, 20) + ' 必须留痕，实际 ' + JSON.stringify(rejected))
+  }
+  const sample = inbox.find((r) => r.rejectedTarget && r.rejectedTarget.reason)
+  assert.ok(sample, '要记下拒绝原因')
 })
 
 // ── 收件箱并发合并（双盲 A 组 High，Lead 复现：4 进程各写 20 条只剩 24）──────
