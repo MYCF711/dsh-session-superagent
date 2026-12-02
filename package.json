@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-superagent",
-  "version": "2.0.32",
+  "version": "2.0.33",
   "workspaces": [
     "packages/*"
   ],
@@ -101,6 +101,8 @@
     "sync:profile": "node scripts/sync-profile.mjs",
     "smoke:observe": "node scripts/smoke-observe.mjs",
     "sync:profile:check": "node scripts/sync-profile.mjs --check",
+    "check:profile-version": "node scripts/check-profile-version.mjs",
+    "fix:profile-version": "node scripts/check-profile-version.mjs --fix",
     "sync:profile:repair": "node scripts/sync-profile.mjs --repair",
     "preview": "node scripts/render-preview.mjs",
     "preflight": "node scripts/preflight.mjs",
