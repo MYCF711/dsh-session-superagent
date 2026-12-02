@@ -2,6 +2,23 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.15] - 2026-12-02
+
+### Added
+
+- **Hub 中控的 agent 预设配置**（`docs/Hub中控预设-agent-preset.md`）：基于 `@deepseek-ai/dsh-agent-preset`，与内置 `standard` 同级。
+  相比 standard **去掉了 `tool-bash` / `tool-pwsh` / `tool-fs` / `tool-fs-search` / `jobs` / `planning` / `delegation`**：Hub 只该做路由，给它 shell 与文件写入等于给一个路由组件开了全机权限，判断错一次的代价会从「派错会话」升级成「在错误目录执行了命令」。
+  保留 `tool-schedule`（周期性收事件）、`tool-ask-user`（判断不了时问人）、`present`（把分派结果给人看）。
+
+### 说明
+
+- 文档里每个插件条目都从 `preset-standard` **逐个核对**过：初稿把 `planning` / `compaction` / `delegation` 当成普通包写、并臆造了 `dsh-compaction`，实际它们是 `cordis:group` 复合组。已改为只列核对过的简单条目，并注明复合组不要简化照抄。
+- **该配置未在本机加载验证**：宿主代码在 208 MB 的 `app.asar` 内无法 grep 校验规则，`/api/*` 需要会话 cookie。文档写明了最小验证成本（重启看模式列表，约 2 分钟）与回滚方式（删掉该段重启）。
+
+### 影响面
+
+- 纯文档，无代码改动。
+
 ## [2.0.14] - 2026-12-02
 
 ### Added
