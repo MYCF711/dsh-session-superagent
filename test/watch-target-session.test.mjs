@@ -246,3 +246,48 @@ test('watch_status 的可见性：建守人能看到自己派出去的守，第�
     assert.equal(seen, shouldSee, who + ' 的可见性不对（期望 ' + shouldSee + '）')
   }
 })
+
+// ── 回执闭环（objective 的「等待回执」）──────────────────────────────
+// 方案判定「回执不用新造代码」—— 这条测试就是那个判定的可执行证据。
+// 核心：分派建的守，sessionId 是接收方，所以接收方 ack 时
+// `currentInitiator() === w.sessionId` 天然相等，不需要在 #54 的跨会话保护上开口子。
+test('回执闭环：接收方能 ack 自己收到的守，第三者不能', async () => {
+  const mkState = (dir) => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers: {
+      'acme/rx#target-x': {
+        id: 'acme/rx#target-x', repo: 'acme/rx', provider: 'github', sessionId: 'target-x',
+        ownerSessionId: 'hub-a', kind: 'issue', enabled: true, intervalSec: 60,
+        cursor: null, seen: {}, lastReported: {}, cooldownMs: 0,
+        ackLabel: '主理鱼:已处理', priority: {}, executionMode: 'inline',
+      },
+    } }), 'utf8')
+  }
+  const boot = async (who, dir) => {
+    const bag = []
+    const mod = await import('../lib/index.js?ack=' + who + '=' + Date.now())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: who }), get: (id) => ({ id, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    return bag
+  }
+
+  // 接收方：必须成功
+  const dirA = tempDir('zhuli-rx-a-')
+  mkState(dirA)
+  process.env.DSH_SUPERAGENT_STATE = dirA
+  const bagA = await boot('target-x', dirA)
+  const okOut = String(await bagA.find((t) => t.name === 'watch_ack').execute({ repo: 'acme/rx', number: 1, format: 'json' }))
+  assert.ok(/"ok":\s*true/.test(okOut), '接收方必须能 ack 自己收到的守（回执闭环的前提）：' + okOut.slice(0, 200))
+
+  // 第三者：必须被拒
+  const dirB = tempDir('zhuli-rx-b-')
+  mkState(dirB)
+  process.env.DSH_SUPERAGENT_STATE = dirB
+  const bagB = await boot('stranger', dirB)
+  const badOut = String(await bagB.find((t) => t.name === 'watch_ack').execute({ repo: 'acme/rx', number: 1, format: 'json' }))
+  assert.ok(/error|无权|没有|no /i.test(badOut), '第三者不该能 ack 别人的守：' + badOut.slice(0, 200))
+})
