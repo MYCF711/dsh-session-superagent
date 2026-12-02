@@ -850,3 +850,268 @@ test('标签路由端到端：正文里的标签能一路走到规则命中', as
   assert.equal(miss.targetSessionId, null, '别的标签不能误命中')
   assert.equal(miss.reason, 'unrouted')
 })
+
+// ── deferReason 必须跟着报错更新（实测踩到的告警缺陷）───────────────
+// 面板按 deferReason 分档：'etag-stale' 这类属于「等待中」（灰），
+// 'session-missing' 这类才用警告色。实测本机有一条守的目标会话已消失 **1210 分钟**，
+// lastError 明明写着「会话已不在」，但 deferReason 还停在上一轮的 'etag-stale' ——
+// 于是面板把它渲染成温和的“还在等”，用户完全看不出这是条废守。
+test('setEntryError：带 code 时更新 deferReason，不带时清掉旧值', async () => {
+  const mod = await import('../lib/index.js?defer=' + Date.now())
+  const setErr = mod.__test.setEntryError
+  assert.equal(typeof setErr, 'function', 'setEntryError 要暴露给单测')
+
+  // 带 code：覆盖旧的温和分类
+  const e1 = { deferReason: 'etag-stale', lastError: null }
+  setErr(e1, '会话已不在', 'session-missing')
+  assert.equal(e1.deferReason, 'session-missing', '报错要覆盖上一轮的 deferReason')
+  assert.equal(e1.lastError, '会话已不在')
+  assert.ok(e1.lastErrorAt, '要记时间')
+
+  // 不带 code：旧值不能跨轮继续生效（否则又会渲染成“等待中”）
+  const e2 = { deferReason: 'etag-stale' }
+  setErr(e2, '其它错误')
+  assert.equal(e2.deferReason, undefined, '旧 deferReason 必须清掉，否则掩盖真实故障')
+})
+
+// ── 收件箱满额时必须报出丢弃数（工具描述承诺「never silently dropped」）──
+// 上限 50，超了按「丢最旧」截断 —— 取舍本身是对的（最新事件更该留），
+// 但**以前完全无痕**：用户只看到 50 条，不知道已有 N 条被挤掉。
+// 而 hub_route 的工具描述写着 never silently dropped。说了不丢、实际会丢、还不告诉你丢了几条。
+test('hub_route：收件箱满后必须报出被上限挤掉的条数', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-cap-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?capmsg=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  // 塞满 50 条（不触发丢弃）
+  for (let i = 0; i < 50; i++) await route.execute({ subject: 'e-' + i, rules: [], candidates: [] })
+  const first = JSON.parse(await route.execute({ subject: 'e-50', rules: [], candidates: [], format: 'json' }))
+  assert.equal(first.droppedByCap, 1, '第 51 条进来时应有 1 条被挤掉')
+
+  // 文本模式也要说清，不能只回「不会丢」
+  const txt = await route.execute({ subject: 'e-51', rules: [], candidates: [] })
+  assert.match(String(txt), /被上限挤掉|另有/, '文本输出必须点明有条目被挤掉，实际：' + txt)
+
+  // 未满时不该无中生有
+  const dir2 = tempDir('zhuli-cap2-')
+  mkdirSync(dir2, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir2
+  const bag2 = []
+  const mod2 = await import('../lib/index.js?capmsg2=' + Date.now())
+  mod2.apply({
+    tools: { register: (t) => bag2.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route2 = bag2.find((t) => t.name === 'hub_route')
+  const ok = JSON.parse(await route2.execute({ subject: 'only', rules: [], candidates: [], format: 'json' }))
+  assert.equal(ok.droppedByCap, undefined, '没满额时不该出现 droppedByCap')
+})
+
+// ── 目标不可达时必须说清「为什么」──
+// 双盲 A 组 Blocker 的修复：规则算出了目标但那个会话不在，要降级成未路由并留痕（不能凭空消失）。
+// 但**留痕只写进了收件箱，返回值里看不到** —— 调用方只知道 unrouted，
+// 不知道「本来要投给 gone、因为会话不在所以没投」，排查得去翻状态文件。
+test('hub_route：目标不可达时返回 rejectedTarget 说明原因', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-rej-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?rejvis=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    // 'gone' 不可达；其它会话正常
+    get: (n) => (n === 'agents'
+      ? { currentInitiator: () => ({ id: 'h' }), get: (i) => (i === 'gone' ? undefined : { id: i, status: 'idle' }) }
+      : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  const r = JSON.parse(await route.execute({
+    subject: 'evt', rules: [{ kind: 'explicit', sessionId: 'gone' }], candidates: ['alive'], format: 'json',
+  }))
+  assert.equal(r.targetSessionId, null, '不可达目标必须降级')
+  assert.equal(r.reason, 'unrouted')
+  assert.equal(r.recorded, true, '降级后必须留痕，不能凭空消失')
+  assert.ok(r.rejectedTarget, '要报出被拒的目标，否则调用方不知道发生了什么')
+  assert.equal(r.rejectedTarget.sessionId, 'gone')
+  assert.match(String(r.rejectedTarget.reason), /不在宿主/, '要说清为什么不可达')
+
+  // 文本模式也要说清
+  const txt = await route.execute({ subject: 'e2', rules: [{ kind: 'explicit', sessionId: 'gone' }], candidates: ['alive'] })
+  assert.match(String(txt), /不可达/, '文本输出要说明降级原因，实际：' + txt)
+})
+
+// ── ack 不等于结案（issue #82 的核心结论）──────────────────────────
+// 「已处理」只是说这一批处理过了，不是这条守结束了。
+// 现有回执测试覆盖了四态，但**没有一条专门钉住「acked 之后再来新事件要能重新变成待收」** ——
+// 而这是 ack 语义的关键：如果 acked 是终态，回执一打，后续事件就再也不唤醒了。
+test('receiptState：acked 之后的新唤醒必须回到 delivered-waiting（ack 不是终态）', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-03T00:00:00Z')
+
+  // 1) 投递后、还没 ack
+  const delivered = { lastWake: '2026-12-02T23:00:00Z', lastAcked: null }
+  assert.equal(receiptState(delivered, now).state, 'delivered-waiting')
+
+  // 2) ack 晚于投递 → 已处理
+  const acked = { lastWake: '2026-12-02T23:00:00Z', lastAcked: { at: '2026-12-02T23:30:00Z' } }
+  assert.equal(receiptState(acked, now).state, 'acked')
+
+  // 3) 又来一次新唤醒（lastWake 晚于旧 ack）→ 必须回到待收，不能还显示“已处理”
+  const again = { lastWake: '2026-12-02T23:50:00Z', lastAcked: { at: '2026-12-02T23:30:00Z' } }
+  assert.equal(receiptState(again, now).state, 'delivered-waiting',
+    'acked 若是终态，打一次回执后后续事件就永远不唤醒了 —— 这直接违反「绝不静默丢弃」')
+
+  // 4) 投递失败要单独一档，不能混进“等待中”
+  assert.equal(receiptState({ lastWake: 'failed: 网络错误' }, now).state, 'not-delivered')
+})
+
+// ── 「交给 LLM 挑」不是「没路由」，不该进收件箱 ───────────────────
+// llm 规则返回 targetSessionId:null + 候选池，意思是「由预设从候选里挑」，
+// 而收件箱是「无处可去的事件」的最后保障。
+// 以前两者混为一谈：每走一次 LLM 兜底就往收件箱塞一条，
+// 于是收件箱被「待挑选」的条目淹掉，分不清哪些是真没人管。
+test('hub_route：llm 兜底不记收件箱，真未路由必须记', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-llmrec-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?llmrec=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  // llm：有候选池 → 交预设挑，不记
+  const llm = JSON.parse(await route.execute({ subject: 'e1', rules: [{ kind: 'llm' }], candidates: ['s1'], format: 'json' }))
+  assert.equal(llm.reason, 'llm')
+  assert.equal(llm.recorded, false, '「交给 LLM 挑」不是「没路由」，不该进收件箱')
+
+  // 真未路由：必须记（绝不静默丢弃）
+  const none = JSON.parse(await route.execute({ subject: 'e2', rules: [], candidates: [], format: 'json' }))
+  assert.equal(none.reason, 'unrouted')
+  assert.equal(none.recorded, true, '真没地方去的必须留痕')
+
+  // 收件箱里只该有 e2
+  const st = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  const subjects = (st.unrouted || []).map((x) => x.subject)
+  assert.deepEqual(subjects, ['e2'], '收件箱不能被待挑选的条目污染：' + JSON.stringify(subjects))
+})
+
+// ── 模块重载后重放同一事件，不得重复记进收件箱 ──────────────────
+// 「注入与幂等仍由插件承担」是 objective 明写的一条。
+// 宿主重载 = 重新 import 一份模块（模块级变量全新），但状态文件是持久化的。
+// 所以幂等必须靠状态文件，不能靠内存里那个 list。
+// modular-production.test.mjs 覆盖了 worker 路径的重放幂等，
+// 但 hub_route → 收件箱这条没有专门测试。
+test('hub_route：模块重载后重放同一 subject，收件箱仍只有 1 条', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-replay-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const mk = async (tag) => {
+    const bag = []
+    const mod = await import('../lib/index.js?' + tag + '=' + Date.now() + Math.random())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    return bag
+  }
+
+  // 第一次实例：记一条 X
+  const bag1 = await mk('replayA')
+  await bag1.find((t) => t.name === 'hub_route').execute({ subject: 'X', rules: [], candidates: [] })
+
+  // 模拟宿主重载：全新的模块实例，内存里什么都没有
+  const bag2 = await mk('replayB')
+  await bag2.find((t) => t.name === 'hub_route').execute({ subject: 'X', rules: [], candidates: [] })
+
+  const s = JSON.parse(await bag2.find((t) => t.name === 'hub_inbox').execute({ format: 'json' }))
+  assert.equal(s.count, 1, '重放同一事件不能变成 2 条 —— 幂等必须靠持久化状态，不是内存')
+  assert.deepEqual(s.entries.map((e) => e.subject), ['X'])
+})
+
+// ── llm 不记收件箱的配套口子：entity 必须能显式留痕 ────────────────
+// 2.0.44 让 llm 不再默认记收件箱（否则每轮兜底都塞噪音，淹掉真没人管的事件）。
+// 但这留下一个空档：预设拿到候选却什么都不做时，事件**彻底无痕消失** ——
+// 实测确认收件箱 0 条、watchers 也没有。这违反「绝不静默丢弃」。
+// 修法：保留默认不记，但允许 record: true 强制留痕。
+test('hub_route：llm 默认不留痕，但 record:true 必须能强制记进收件箱', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const mk = async (tag) => {
+    const dir = tempDir('zhuli-llmopt-' + tag + '-')
+    mkdirSync(dir, { recursive: true })
+    process.env.DSH_SUPERAGENT_STATE = dir
+    process.env.DSH_SUPERAGENT_OFFLINE = '1'
+    process.env.DSH_SUPERAGENT_NO_POLL = '1'
+    const bag = []
+    const mod = await import('../lib/index.js?' + tag + '=' + Date.now() + Math.random())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    return { route: bag.find((t) => t.name === 'hub_route'), dir }
+  }
+
+  // ① 默认：不记（避免噪音）
+  const a = await mk('a')
+  const r1 = JSON.parse(await a.route.execute({ subject: 'X', rules: [{ kind: 'llm' }], candidates: ['s1'], format: 'json' }))
+  assert.equal(r1.reason, 'llm')
+  assert.equal(r1.recorded, false, 'llm 默认不该往收件箱塞噪音')
+  assert.equal((JSON.parse(readFileSync(join(a.dir, 'watchers.json'), 'utf8')).unrouted || []).length, 0)
+
+  // ② 显式 record:true：必须留痕（否则「拿了候选却不处理」= 事件无痕消失）
+  const b = await mk('b')
+  const r2 = JSON.parse(await b.route.execute({ subject: 'Y', rules: [{ kind: 'llm' }], candidates: ['s1'], record: true, format: 'json' }))
+  assert.equal(r2.recorded, true, 'record:true 必须能强制留痕')
+  const subs = (JSON.parse(readFileSync(join(b.dir, 'watchers.json'), 'utf8')).unrouted || []).map((x) => x.subject)
+  assert.deepEqual(subs, ['Y'])
+
+  // ③ unrouted 不受影响，照记
+  const c = await mk('c')
+  const r3 = JSON.parse(await c.route.execute({ subject: 'Z', rules: [], candidates: [], format: 'json' }))
+  assert.equal(r3.recorded, true, '真未路由必须留痕')
+})

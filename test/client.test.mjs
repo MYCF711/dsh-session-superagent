@@ -6426,3 +6426,31 @@ test('Hub 三栏：会话右栏不放（314px 装不下）', () => {
   const cls = nodes.map((n) => (n.props && n.props.className) || '').join(' ')
   assert.ok(!cls.includes('dt-hub3'), '会话右栏不该出现三栏')
 })
+
+// ── 三栏的两个降级断点 ─────────────────────────────────────────────
+// 三栏靠 container query 降级（900px→两栏、560px→单栏），**不用 JS 量宽度**。
+// 这层此前没有测试：改坏一个断点，窄屏就会挤成三列，而单测全绿。
+// 直接对源码里的 CSS 文本断言，不依赖渲染。
+test('Hub 三栏：默认三列，900px 降两列，560px 降单列（container query，不靠 JS）', () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'client.js'), 'utf8')
+  const start = src.indexOf('/* Hub three-column layout')
+  assert.ok(start > 0, '找不到三栏 CSS 段落')
+  const end = src.indexOf('/* Panel layout and local UI controls', start)
+  const css = src.slice(start, end === -1 ? src.length : end)
+
+  // 默认三列
+  assert.match(css, /\.dt-hub3 \{ display: grid; grid-template-columns: repeat\(3/,
+    '默认必须三列，实际：' + css.slice(0, 200))
+
+  // 900px → 两列
+  assert.match(css, /@container \(max-width: 900px\) \{ \.dt-hub3 \{ grid-template-columns: repeat\(2/,
+    '900px 断点必须降成两列')
+
+  // 560px → 单列
+  assert.match(css, /@container \(max-width: 560px\) \{ \.dt-hub3 \{ grid-template-columns: minmax\(0, 1fr\)/,
+    '560px 断点必须降成单列')
+
+  // 关键：不许用 JS 量宽度来降级（那会在 resize 时抖，且首帧错）
+  assert.ok(!/innerWidth|clientWidth|ResizeObserver/.test(css),
+    '三栏降级只能靠 container query，不能靠 JS 量宽度')
+})
