@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **`watch_pr_ack` 不传 `commentId` 时，会把 PR 评论水位推到「最旧」一条，下一轮整个 PR 重报**。
+  根因是取最新评论 id 用了 `...?per_page=1&sort=created&direction=desc` 再取 `comments[0]`，
+  注释还写着「倒序 → [0] 就是最新」—— 但 `GET /repos/{o}/{r}/issues/{n}/comments` **不支持**
+  `sort` / `direction`（参数被静默忽略，永远按 created **升序**返回），`per_page=1` 拿到的是
+  **最早**那条。实证（2026-12-02，`iJetLi/dsh-providers-hub#191`）：全量评论的最后一条是
+  `Endericedragon 2026-12-02T08:45:15Z`，而该查询的第 1 条是 `iJetLi 2026-11-28T13:54:47Z`。
+  现在改用与 `lastCommentArgs` 一致的 `per_page=100 --paginate --jq '.[-1].id'`，取最后一行；
+  Gitee 分支同样按 id 取最大值（Gitee 也是升序）。
+  顺带说明：`--paginate` 会对**每一页**各跑一次 jq，所以 stdout 是多行、最后一行才最新 ——
+  这条固化进了 `latestIdFromJqLines()` 的单元测试（多页 / CRLF / 空数组的 `null` / 中间夹 `null`）。
+
 ## [2.0.18] - 2026-12-02
 
 ### Fixed
