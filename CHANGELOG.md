@@ -2,6 +2,23 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.47] - 2026-12-03
+
+### Added
+
+- **三栏的两个降级断点测试**（此前没有）。
+
+  三栏靠 container query 降级：`≤900px` 两列、`≤560px` 单列，**不用 JS 量宽度**。
+  这层此前完全没有测试 —— 改坏一个断点，窄屏就会挤成三列，而单测全绿。
+
+  直接对源码里的 CSS 文本断言（不依赖渲染），并额外禁止 `innerWidth` / `clientWidth` / `ResizeObserver`
+  出现在这段 CSS 里 —— 用 JS 量宽度降级会在 resize 时抖，首帧还会错。
+
+  注入验证：删掉 900px 那条断点 → 测试失败；还原 → 全过。
+
+### 说明
+
+- 只加测试，**没有改任何样式**。
 ## [2.0.46] - 2026-12-03
 
 ### Added
