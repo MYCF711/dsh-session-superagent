@@ -2,6 +2,33 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.42] - 2026-12-03
+
+### Fixed
+
+- **目标不可达时只留痕不说原因**：双盲 A 组 Blocker 的修复（不可达目标降级为未路由 + 进收件箱）是对的，
+  但 `rejectedTarget` **只写进状态文件，没进返回值** —— 调用方只知道 `unrouted`，
+  不知道「本来要投给 `gone`、因为那个会话不在所以没投」，排查得去翻状态文件。
+
+  现在 json 与文本都会说明：
+
+  ```
+  json: { targetSessionId: null, reason: "unrouted", recorded: true,
+          rejectedTarget: { sessionId: "gone", reason: "目标会话不在宿主里（gone）" } }
+  text: 未路由（unrouted）：候选 alive；目标 gone 不可达 —— 目标会话不在宿主里（gone）；已降级为未路由并记进收件箱，不会丢
+  ```
+
+### 顺带核实（第一级「显式绑定」）
+
+规则是**有序数组、首个命中即返回**，实测确认四种情形都符合：
+explicit 在 pattern 前 → 用 explicit；pattern 在前 → 用 pattern；
+explicit 指向不存在的会话 → 返回它但随后被可达性校验降级；没有 explicit → pattern 生效。
+
+### 说明
+
+- 只加可见性，降级与留痕逻辑一个字没改。
+
+- 注入验证：去掉返回值里的 `rejectedTarget` → 测试失败；还原 → 全过。
 ## [2.0.41] - 2026-12-03
 
 ### Fixed

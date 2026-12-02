@@ -922,3 +922,44 @@ test('hub_route：收件箱满后必须报出被上限挤掉的条数', async ()
   const ok = JSON.parse(await route2.execute({ subject: 'only', rules: [], candidates: [], format: 'json' }))
   assert.equal(ok.droppedByCap, undefined, '没满额时不该出现 droppedByCap')
 })
+
+// ── 目标不可达时必须说清「为什么」──
+// 双盲 A 组 Blocker 的修复：规则算出了目标但那个会话不在，要降级成未路由并留痕（不能凭空消失）。
+// 但**留痕只写进了收件箱，返回值里看不到** —— 调用方只知道 unrouted，
+// 不知道「本来要投给 gone、因为会话不在所以没投」，排查得去翻状态文件。
+test('hub_route：目标不可达时返回 rejectedTarget 说明原因', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-rej-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?rejvis=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    // 'gone' 不可达；其它会话正常
+    get: (n) => (n === 'agents'
+      ? { currentInitiator: () => ({ id: 'h' }), get: (i) => (i === 'gone' ? undefined : { id: i, status: 'idle' }) }
+      : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  const r = JSON.parse(await route.execute({
+    subject: 'evt', rules: [{ kind: 'explicit', sessionId: 'gone' }], candidates: ['alive'], format: 'json',
+  }))
+  assert.equal(r.targetSessionId, null, '不可达目标必须降级')
+  assert.equal(r.reason, 'unrouted')
+  assert.equal(r.recorded, true, '降级后必须留痕，不能凭空消失')
+  assert.ok(r.rejectedTarget, '要报出被拒的目标，否则调用方不知道发生了什么')
+  assert.equal(r.rejectedTarget.sessionId, 'gone')
+  assert.match(String(r.rejectedTarget.reason), /不在宿主/, '要说清为什么不可达')
+
+  // 文本模式也要说清
+  const txt = await route.execute({ subject: 'e2', rules: [{ kind: 'explicit', sessionId: 'gone' }], candidates: ['alive'] })
+  assert.match(String(txt), /不可达/, '文本输出要说明降级原因，实际：' + txt)
+})
