@@ -151,6 +151,38 @@ test('`gh` 找不到的判据不能宽到抢走 404', async () => {
 // `--jq` 是**逐页**执行的，stdout 每页一行，所以解析（parseLastComment）必须取
 // **最后一行有效记录**，否则评论超过 100 条时只能看到第 100 条。
 
+test('latestIdFromJqLines：--paginate 多行输出取**最后一行**（不是第一行）', async () => {
+  const { latestIdFromJqLines } = await import('../lib/gh-format.js')
+  // 单页：一行
+  assert.equal(latestIdFromJqLines('7300382428'), 7300382428)
+  // 多页：`--paginate` 对每页各跑一次 jq ⇒ 多行；最后一行才是最新的
+  assert.equal(latestIdFromJqLines('111\n222\n333'), 333)
+  assert.equal(latestIdFromJqLines('111\r\n222\r\n'), 222, 'CRLF 也要认（gh 在 Windows 下会带 \\r）')
+  // 空数组：jq 输出 null；空输出同理 —— 都不能变成 NaN 或 0
+  assert.equal(latestIdFromJqLines('null'), null)
+  assert.equal(latestIdFromJqLines(''), null)
+  assert.equal(latestIdFromJqLines('   \n  '), null)
+  // 中间夹 null（某页空）：仍要取后面的有效 id
+  assert.equal(latestIdFromJqLines('null\n999'), 999)
+})
+
+test('PR 最新评论 id：不能再依赖 `direction=desc`（GitHub issues comments 端点忽略它）', async () => {
+  // 实证（2026-12-02，iJetLi/dsh-providers-hub#191）：
+  //   comments?per_page=100 最后一条 → Endericedragon 2026-12-02T08:45:15Z
+  //   comments?per_page=1&sort=created&direction=desc 第 1 条 → iJetLi 2026-11-28T13:54:47Z
+  // 也就是说「倒序取第一条」实际拿到的是**最旧**那条，会把 PR 评论水位推回最旧。
+  // 这里钉住实现方式：用 `per_page=100 --paginate --jq '.[-1].id'` 取最后一页最后一条。
+  const { latestIdFromJqLines } = await import('../lib/gh-format.js')
+  const src = await import('node:fs').then((fs) => fs.readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8'))
+  const fn = src.slice(src.indexOf('async function fetchLatestPrCommentId'))
+  const body = fn.slice(0, fn.indexOf('\n\nasync function fetchLastComments'))
+  assert.ok(body.includes("'--paginate'"), '必须翻页，不能只看第一页')
+  assert.ok(body.includes("'.[-1].id'"), '必须取最后一页的最后一条')
+  assert.ok(!body.includes('per_page=1&sort=created&direction=desc'), '不许再用「倒序取第一条」的写法')
+  // 行为兜底：多页输出取最后一行 = 最新
+  assert.equal(latestIdFromJqLines('100\n200\n300'), 300)
+})
+
 test('REST 兜底取最后评论：参数形状严格锁死（per_page=100 + --paginate + .[-1]）', async () => {
   const mod = await import('../lib/gh-format.js')
   assert.equal(typeof mod.lastCommentArgs, 'function', '缺少 lastCommentArgs 纯函数（Issue #39 Bug 2）')
