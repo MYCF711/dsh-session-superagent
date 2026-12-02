@@ -1029,3 +1029,43 @@ test('hub_route：llm 兜底不记收件箱，真未路由必须记', async () =
   const subjects = (st.unrouted || []).map((x) => x.subject)
   assert.deepEqual(subjects, ['e2'], '收件箱不能被待挑选的条目污染：' + JSON.stringify(subjects))
 })
+
+// ── 模块重载后重放同一事件，不得重复记进收件箱 ──────────────────
+// 「注入与幂等仍由插件承担」是 objective 明写的一条。
+// 宿主重载 = 重新 import 一份模块（模块级变量全新），但状态文件是持久化的。
+// 所以幂等必须靠状态文件，不能靠内存里那个 list。
+// modular-production.test.mjs 覆盖了 worker 路径的重放幂等，
+// 但 hub_route → 收件箱这条没有专门测试。
+test('hub_route：模块重载后重放同一 subject，收件箱仍只有 1 条', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-replay-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const mk = async (tag) => {
+    const bag = []
+    const mod = await import('../lib/index.js?' + tag + '=' + Date.now() + Math.random())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    return bag
+  }
+
+  // 第一次实例：记一条 X
+  const bag1 = await mk('replayA')
+  await bag1.find((t) => t.name === 'hub_route').execute({ subject: 'X', rules: [], candidates: [] })
+
+  // 模拟宿主重载：全新的模块实例，内存里什么都没有
+  const bag2 = await mk('replayB')
+  await bag2.find((t) => t.name === 'hub_route').execute({ subject: 'X', rules: [], candidates: [] })
+
+  const s = JSON.parse(await bag2.find((t) => t.name === 'hub_inbox').execute({ format: 'json' }))
+  assert.equal(s.count, 1, '重放同一事件不能变成 2 条 —— 幂等必须靠持久化状态，不是内存')
+  assert.deepEqual(s.entries.map((e) => e.subject), ['X'])
+})
