@@ -1069,3 +1069,49 @@ test('hub_route：模块重载后重放同一 subject，收件箱仍只有 1 条
   assert.equal(s.count, 1, '重放同一事件不能变成 2 条 —— 幂等必须靠持久化状态，不是内存')
   assert.deepEqual(s.entries.map((e) => e.subject), ['X'])
 })
+
+// ── llm 不记收件箱的配套口子：entity 必须能显式留痕 ────────────────
+// 2.0.44 让 llm 不再默认记收件箱（否则每轮兜底都塞噪音，淹掉真没人管的事件）。
+// 但这留下一个空档：预设拿到候选却什么都不做时，事件**彻底无痕消失** ——
+// 实测确认收件箱 0 条、watchers 也没有。这违反「绝不静默丢弃」。
+// 修法：保留默认不记，但允许 record: true 强制留痕。
+test('hub_route：llm 默认不留痕，但 record:true 必须能强制记进收件箱', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const mk = async (tag) => {
+    const dir = tempDir('zhuli-llmopt-' + tag + '-')
+    mkdirSync(dir, { recursive: true })
+    process.env.DSH_SUPERAGENT_STATE = dir
+    process.env.DSH_SUPERAGENT_OFFLINE = '1'
+    process.env.DSH_SUPERAGENT_NO_POLL = '1'
+    const bag = []
+    const mod = await import('../lib/index.js?' + tag + '=' + Date.now() + Math.random())
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+      effect: (fn) => fn(), inject: () => {}, on() {},
+    })
+    return { route: bag.find((t) => t.name === 'hub_route'), dir }
+  }
+
+  // ① 默认：不记（避免噪音）
+  const a = await mk('a')
+  const r1 = JSON.parse(await a.route.execute({ subject: 'X', rules: [{ kind: 'llm' }], candidates: ['s1'], format: 'json' }))
+  assert.equal(r1.reason, 'llm')
+  assert.equal(r1.recorded, false, 'llm 默认不该往收件箱塞噪音')
+  assert.equal((JSON.parse(readFileSync(join(a.dir, 'watchers.json'), 'utf8')).unrouted || []).length, 0)
+
+  // ② 显式 record:true：必须留痕（否则「拿了候选却不处理」= 事件无痕消失）
+  const b = await mk('b')
+  const r2 = JSON.parse(await b.route.execute({ subject: 'Y', rules: [{ kind: 'llm' }], candidates: ['s1'], record: true, format: 'json' }))
+  assert.equal(r2.recorded, true, 'record:true 必须能强制留痕')
+  const subs = (JSON.parse(readFileSync(join(b.dir, 'watchers.json'), 'utf8')).unrouted || []).map((x) => x.subject)
+  assert.deepEqual(subs, ['Y'])
+
+  // ③ unrouted 不受影响，照记
+  const c = await mk('c')
+  const r3 = JSON.parse(await c.route.execute({ subject: 'Z', rules: [], candidates: [], format: 'json' }))
+  assert.equal(r3.recorded, true, '真未路由必须留痕')
+})

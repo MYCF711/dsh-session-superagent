@@ -61,6 +61,10 @@
                - `{kind:'explicit', sessionId}` —— 人工指定，最高优先
                - `{kind:'pattern', match:'<正则>', sessionId}` —— 按 subject 匹配
                - `{kind:'llm'}` —— 前两类都没命中时，你从返回的 candidates 里挑
+                 **挑完必须落到动作**：要么 `watch_start` 带 `targetSessionId`（真派出去），
+                 要么承认挑不出来、传 `record: true` 让它进收件箱。
+                 `reason:'llm'` **默认不记收件箱**（否则每轮兜底都塞一条噪音，把真没人管的事件淹掉），
+                 所以「拿了候选却什么都不做」= 这个事件彻底无痕消失。
             3. 返回 `targetSessionId` → 规则已定，不要再重复判断。
                返回 `reason:'unrouted'` → **不要硬挑**，留在收件箱，并在报告里写「N 条未路由」。
             4. 投递靠 `watch_start` 带 `targetSessionId`（这是建守，长期盯，不是一次性投递）。
