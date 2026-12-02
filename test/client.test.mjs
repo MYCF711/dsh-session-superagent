@@ -6353,3 +6353,76 @@ test('B7：PR 守的表单不出现隔离执行 / 隔离工作目录，issue 守
   assert.ok(issueSummary.includes('隔离区保留天数'), 'issue 守的收起摘要仍有隔离保留策略')
   assert.ok(issueSummary.includes('限额、优先级与隔离保留策略'), 'issue 守的收起标题保持原文：' + issueSummary)
 })
+
+// ── Hub 三栏 ──────────────────────────────────────────────────────
+// 三栏（左会话 / 中分派 / 右来源）是 Hub 的信息架构落点。
+// 两条必须钉死的契约，都是实测踩出来过的：
+// 1. 有激活筛选时必须隐藏 —— 三栏画的是全量聚合，不跟着筛选走就等于「搜索没生效」；
+// 2. 会话右栏不放 —— 314px 装不下三栏，那里只该有会话自己的事。
+test('Hub 三栏：全局中枢无筛选时出现，含会话/分派/来源三段', () => {
+  const { registrations, render } = loadClient()
+  const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
+  const snapshot = {
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'none', sshKeyPath: 'none' },
+      gh: { ok: true, version: 'gh version 2.40.0' },
+      unrouted: { count: 3, recent: [] },
+      watchers: [
+        watcher('a/b', { id: 'a/b#s1', sessionId: 's1' }),
+        watcher('c/d', { id: 'c/d#s2', sessionId: 's2', ownerSessionId: 's1' }),
+        watcher('e/f', { id: 'e/f#s3', sessionId: 's3', provider: 'gitee' }),
+      ],
+    },
+  }
+  const nodes = walk(render(desk, deskQueue(snapshot, null, {}, 'overview')))
+  const cls = nodes.map((n) => (n.props && n.props.className) || '').join(' ')
+  assert.ok(cls.includes('dt-hub3'), '全局中枢应出现三栏容器')
+  const text = nodes.filter((n) => n.type === '#text').map((n) => n.text).join(' ')
+  for (const label of ['会话', 'Hub · 分派', '信息源']) {
+    assert.ok(text.includes(label), '三栏缺「' + label + '」列：' + text.slice(0, 200))
+  }
+  // 分派：s1 派给 s2（ownerSessionId !== sessionId 的那条）
+  assert.ok(text.includes('绑定'), '跨会话分派要标出来')
+  // 未路由计数要进 meta
+  assert.ok(/未路由\s*3/.test(text.replace(/\s+/g, ' ')), '未路由数要显示：' + text.slice(0, 200))
+})
+
+test('Hub 三栏：有搜索或状态筛选时隐藏（否则等于筛选没生效）', () => {
+  const { registrations, render } = loadClient()
+  const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
+  const snapshot = {
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'none', sshKeyPath: 'none' },
+      gh: { ok: true, version: 'gh version 2.40.0' },
+      unrouted: { count: 0, recent: [] },
+      watchers: [watcher('a/b', { id: 'a/b#s1', sessionId: 's1' }), watcher('c/d', { id: 'c/d#s2', sessionId: 's2' })],
+    },
+  }
+  // 带搜索词
+  const searched = walk(render(desk, deskQueue(snapshot, null, {}, 'overview', 'a/b')))
+  const searchedCls = searched.map((n) => (n.props && n.props.className) || '').join(' ')
+  assert.ok(!searchedCls.includes('dt-hub3'), '搜索时三栏必须隐藏，否则未命中的会话还会被列出来')
+})
+
+test('Hub 三栏：会话右栏不放（314px 装不下）', () => {
+  const { registrations, render } = loadClient()
+  // 会话右栏是另一个注册项（sidebar.right.pane.tab），不是全局 main —— 用 main 测这条会假过。
+  const desk = registrations.find((r) => r.opts.name === 'sidebar.right.pane.tab')
+  const snapshot = {
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'none', sshKeyPath: 'none' },
+      gh: { ok: true, version: 'gh version 2.40.0' },
+      unrouted: { count: 1, recent: [] },
+      watchers: [watcher('a/b', { id: 'a/b#s1', sessionId: 's1' })],
+    },
+  }
+  const nodes = walk(render(desk, deskQueue(snapshot, 's1', {}, 'overview')))
+  const cls = nodes.map((n) => (n.props && n.props.className) || '').join(' ')
+  assert.ok(!cls.includes('dt-hub3'), '会话右栏不该出现三栏')
+})
