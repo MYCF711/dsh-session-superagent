@@ -873,3 +873,52 @@ test('setEntryError：带 code 时更新 deferReason，不带时清掉旧值', a
   setErr(e2, '其它错误')
   assert.equal(e2.deferReason, undefined, '旧 deferReason 必须清掉，否则掩盖真实故障')
 })
+
+// ── 收件箱满额时必须报出丢弃数（工具描述承诺「never silently dropped」）──
+// 上限 50，超了按「丢最旧」截断 —— 取舍本身是对的（最新事件更该留），
+// 但**以前完全无痕**：用户只看到 50 条，不知道已有 N 条被挤掉。
+// 而 hub_route 的工具描述写着 never silently dropped。说了不丢、实际会丢、还不告诉你丢了几条。
+test('hub_route：收件箱满后必须报出被上限挤掉的条数', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync } = await import('node:fs')
+  const dir = tempDir('zhuli-cap-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?capmsg=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  // 塞满 50 条（不触发丢弃）
+  for (let i = 0; i < 50; i++) await route.execute({ subject: 'e-' + i, rules: [], candidates: [] })
+  const first = JSON.parse(await route.execute({ subject: 'e-50', rules: [], candidates: [], format: 'json' }))
+  assert.equal(first.droppedByCap, 1, '第 51 条进来时应有 1 条被挤掉')
+
+  // 文本模式也要说清，不能只回「不会丢」
+  const txt = await route.execute({ subject: 'e-51', rules: [], candidates: [] })
+  assert.match(String(txt), /被上限挤掉|另有/, '文本输出必须点明有条目被挤掉，实际：' + txt)
+
+  // 未满时不该无中生有
+  const dir2 = tempDir('zhuli-cap2-')
+  mkdirSync(dir2, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir2
+  const bag2 = []
+  const mod2 = await import('../lib/index.js?capmsg2=' + Date.now())
+  mod2.apply({
+    tools: { register: (t) => bag2.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route2 = bag2.find((t) => t.name === 'hub_route')
+  const ok = JSON.parse(await route2.execute({ subject: 'only', rules: [], candidates: [], format: 'json' }))
+  assert.equal(ok.droppedByCap, undefined, '没满额时不该出现 droppedByCap')
+})
