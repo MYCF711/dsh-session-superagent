@@ -1,7 +1,10 @@
-# Hub 中控 · 交接状态（2026-12-02）
+# Hub 中控 · 交接状态（2026-12-03）
 
-> 当前 `main` = `7727e85`，npm `latest=2.0.18`，全量 **1575/1575**，preflight 0 FAIL。
-> 本文只记「做完了什么 / 还差什么 / 下一步从哪开始」，细节见各 PR 与设计文档。
+> 当前 `main` = `6fee45a`，npm `latest=2.0.36`，全量 **1619/1619**，preflight 41 项 PASS。
+> 本文只记「做完了什么 / 还差什么 / 踩过什么坑」，细节见各 PR 与设计文档。
+>
+> **上一版（2026-12-02 早）写的是 2.0.18 / 1575 条 / UI 未开始 —— 那三处都已过时**，
+> 尤其「UI 未开始」是错的：三栏在 2.0.22 就进了 main。
 
 ---
 
@@ -10,74 +13,144 @@
 | objective 要求 | 状态 | 证据 |
 |---|---|---|
 | 先在四方案+四审计后定稿 | ✅ | `docs/方案-中控Hub定稿-四方案四审计收敛.md`（PR #92） |
-| 插件侧分派路由层 | ✅ | `lib/watch.js` 的 `resolveTarget`（2.0.12） |
-| 分派四级阶梯 | ✅ | `explicit` > `pattern` > `llm` > `unrouted`，代码 3 处 kind 分支 |
-| 未路由收件箱（绝不静默丢弃） | ✅ | `pushUnrouted`（上限 50、不推进水位）+ `/state` 的 `unrouted` 段 |
+| 插件侧分派路由层（**session-routing 房**） | ✅ | `lib/watch.js` 的 `resolveTarget`。**刻意不新建 `session-routing.js`**：定稿文档第 84 行论证过，路由与 `decideWake` 同属「该不该叫醒、叫醒谁」一个变化原因，按变化原因切该留在 `watch.js`，另起文件是按技术分层切、反而碎片化 |
+| 分派四级阶梯 | ✅ | `explicit` > `pattern`（标签用 `label:x` 表达） > `llm` > `unrouted`，各有测试 |
+| 未路由收件箱（绝不静默丢弃） | ✅ | `pushUnroutedDedup` / `mergeUnrouted` / `unroutedMutator` / `hub_inbox`（看+清），上限 50、不推进水位 |
 | 注入与幂等仍由插件承担 | ✅ | `hub_route` **不投递**；注入走 `watch_start` / watch 路由 |
-| 等待回执/回复通道 | ✅ | 实测确认**不需要新代码**：接收方 ack 天然成立 + `planWakeSettlement` 四态正确（2.0.17） |
-| superagent 预设 | ✅ | 两份：`docs/Hub中控会话-一键配置.md`（零依赖）+ `docs/Hub中控预设-agent-preset.md` + `scripts/install-hub-preset.ps1`（2.0.14–2.0.16） |
-| 每批走 PR + 全量测试 + CI | ✅ | PR #93–#104，每批双 Node CI 绿 |
-| 现有功能不退化 | ✅ | 零配置等价测试（不传 `targetSessionId` 时 `target===owner===currentInitiator`、`routed=false`、状态文件不多字段） |
-| **UI（最后做）** | ❌ **未开始** | 用户明确「UI 是最后做的东西」 |
+| 等待回执/回复通道 | ✅ | `receiptState`（2.0.29）：`delivered-waiting` / `acked` / `not-delivered` / `idle`，`/state` 两条投影都带 `receipt` |
+| superagent 预设 | ✅ 代码就绪、**未安装** | `assets/hub-preset-snippet.yml`（9 插件）+ `scripts/install-hub-preset.ps1`；安装要改 `cordis.patch.yml`，按铁律由用户执行 |
+| 每批走 PR + 全量测试 + CI | ✅ | PR #93–#125，每批双 Node CI 绿 |
+| 现有功能不退化 | ✅ | 零配置等价测试 + 1619 条全绿 |
+| **UI（最后做）** | ✅ 已实现并上线（2.0.22） | 三栏 `.dt-hub3`：会话 / Hub·分派 / 信息源；1539px 下每栏 507.66px，窄屏容器查询降级两栏/单栏。**但未取得用户正式确认**（见第三节） |
 
 ---
 
-## 二、已发版清单（2.0.9 → 2.0.18）
+## 二、已发版清单（2.0.9 → 2.0.36）
 
 | 版本 | 内容 |
 |---|---|
 | 2.0.9 | 阶段 0：守支持 `targetSessionId` |
-| 2.0.10 | 修两条 HIGH（越权改守 / 停错守，独立审计打穿） |
+| 2.0.10 | 修两条 HIGH（越权改守 / 停错守） |
 | 2.0.11 | 可见性与面板写保护统一到 `canManageWatcher` |
 | 2.0.12 | `resolveTarget` + 未路由收件箱 + `hub_route`（工具 12→13） |
 | 2.0.13 | `hub_route` 候选自动含已配置会话 |
-| 2.0.14 | Hub 一键配置会话文档 |
-| 2.0.15 | agent 预设配置文档 |
-| 2.0.16 | 预设安装脚本（staging，不自动重启） |
+| 2.0.14–2.0.16 | 一键配置文档 + 预设文档 + 预设安装脚本 |
 | 2.0.17 | 回执闭环实测 + 回归 |
 | 2.0.18 | 修快照随日期漂移（flaky 门禁） |
+| 2.0.19 | 面板显示未路由事件 |
+| 2.0.20–2.0.21 | 三栏前的中控整理 |
+| **2.0.22** | **修两个 Blocker**（`hub_route` 谎报已路由 → 事件凭空消失；正则 ReDoS 阻塞 1107ms）+ `llm` 吞掉后续规则 + **三栏 UI** |
+| **2.0.23** | 修三条 High：收件箱并发丢失（4 进程写 20 条只剩 24）、工具路径缺全局上限（实测建到 220 条）、候选泄露无关会话 id |
+| **2.0.24** | 收件箱去重（噪音不再挤掉真实事件） |
+| **2.0.25** | `hub_inbox`：查看 / 按 subject 移除 / 清空（写操作要 `confirm`） |
+| **2.0.26** | 修去重误合并不同事件（**这一版修错了方向，见 4.1**） |
+| **2.0.27** | 修 B 组四条：去重身份不带时间、超限丢最旧而非数组头部、写盘失败不再谎报成功、工具描述对齐 |
+| **2.0.28** | 修 `ui-audit` 两处自证（写死颜色漏扫 PORTED、自造 token 白名单自证）+ 4 条门禁自检 |
+| **2.0.29** | **等待回执通道** `receiptState` + 面板显示「已投递·等待回复 N 分钟前」 |
+| **2.0.30** | 正常轮询时显示「37s 后检查」（原来 14 条守里 12 条看不到节奏） |
+| **2.0.31** | 「未变化（304，不计入速率限制）」→「仓库没有新动静（这一轮不用处理）」 |
+| **2.0.32** | 验证并固化投递优先级与忙时边界（`followup` > `steer`；忙时 `steer` 根本到不了） |
+| **2.0.33** | `check-profile-version.mjs`：profile 版本声明与实装一致性检查 |
+| **2.0.34** | 修 Blocker：收件箱清理会抹掉并发写入的事件（改用 `unroutedMutator` 锁内计算） |
+| **2.0.35** | Hub 预设契约测试（5 条） |
+| **2.0.36** | 安装脚本契约测试（5 条）+ 修拼接空行 |
 
 ---
 
 ## 三、还差什么
 
-### 3.1 UI（唯一未完成项，用户指定「最后做」）
+### 3.1 UI 用户确认（唯一未过的门禁）
 
-**范围**：三栏形态 —— 左侧 session 列表 / 中间 Hub / 右侧信息源。
+三栏**已上线并稳定运行十几个版本**，但项目 AGENTS 要求「UI 模组必须先由用户看图并确认交互」。
 
-**开工前必读**（按项目 AGENTS 〇、UI 硬约束）：
-1. `$DSH_HOME/DSH-UI-official.md` 与 `$DSH_HOME/dsh-ui-official/`
-2. `docs/ui-decomp/01-dsh-ui-tree.md`、`03-gap-map.md`
-3. `docs/design-system.md`（35 个 token、组件类、加页面检查清单）
+- 截图产物：`dsh-sa-artifacts/hub3-panel.png`（1539px 下三栏各 507.66px）
+- 已实测：写死颜色 0、`container-type` 真实存在、降级 1539px→3栏 / 905px→2栏 / 600px→1栏、搜索筛选时隐藏、会话右栏不渲染
+- **拿到用户明确确认后即可 `update_goal complete`**
 
-**硬约束**：
-- 不许手画官方组件；先查结构树 → 能复用就复用 → 必须适配只包一层 → 最后才 derived
-- **UI 必须先给用户看图 + 确认交互，确认前不推送**（用户门禁）
-- 新增 `useState` 只能在 hook 队列末尾追加，并同步 `deskQueue` / 预览 `deskHooks`
-- 几何取官方声明值或布局函数算出来的值，禁止魔数
+### 3.2 预设安装（用户执行）
 
-**建议落点**：扩展现有 `scope === 'global'` 的左栏中枢（9 处代码），不新开一套。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\scripts\install-hub-preset.ps1"
+```
 
-### 3.2 预设未在真机验证加载
+已验证：备份 + 哈希校验 + 失败回滚、幂等、无 BOM、拼接干净（用假 `DSH_HOME` 实测，真实 `cordis.patch.yml` 未被改动）。装完需**重启 DSH**，模式列表才会出现「Hub」。
 
-`scripts/install-hub-preset.ps1` 在**真实文件的副本**上跑通了（YAML 可解析、8 插件、幂等、无 BOM），
-但**宿主对 `plugins` 子集的校验规则未知**（asar 无法 grep）。
+### 3.3 「忙时立即注入」（需用户裁决）
 
-**验证方式**（约 2 分钟）：跑脚本 → 重启 → 新建会话看模式列表有没有「Hub」。
-失败最可能原因：插件 id 写错。回滚：删掉该段重启。
+设计文档说「一轮进行中注入，消息会落进客户端 pending-input 区；客户端下次同步可能把已发送输入当成草稿回填并重发」。
+
+**这条至今未验证**：宿主源码在 198MB 的 `app.asar` 里读不到，无法证实也无法证伪。
+
+已确认的事实：`decideWake` 在投递**之前**拦截，忙时 `steer` 一次都不会被调用（有测试钉住）。所以改这道门不是「让它更快」，而是**打开一条从没跑过的路径**。
 
 ---
 
-## 四、踩过的坑（别重犯）
+## 四、踩过的坑（本轮新增，按重要性）
 
-1. **`Set-Content -Encoding UTF8` 会写 BOM** → BOM 落在 YAML 首行让 `- id:` 变非法 token，
-   整个 patch 加载失败，**而脚本还报成功**。用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
-2. **PowerShell here-string 会改写 YAML 缩进** → 片段放 `assets/` 外部文件。
-3. **PS 5.1 按 ANSI 读无 BOM 脚本** → 脚本本身必须带 UTF-8 BOM。
-4. **`filteredLog` 只有 5 条滑动窗口** → 不能承载「未路由队列」，会静默丢弃。
-5. **`sessions` 服务只有 `get` / `observeSession`**，**没有枚举** → 候选只能从「配过守的会话」反推。
-6. **`planning` / `compaction` / `delegation` 是 `cordis:group` 复合组**，不是普通包，不能简化照抄。
-7. **快照夹具用固定 NOW 但 `stalenessNote` 退回 `Date.now()`** → 门禁随日期漂移，且把 bug 固化成了基准。
-8. **owner 反查压过 id 直查** → `watch_stop` 会停错守（已修，2.0.10）。
-9. **工具建守路径漏归属校验** → 第三会话能改别人的守（已修，2.0.10）。
-10. **`check-docs` 的 SKIP_DIRS 只排 `tmp` 而 .gitignore 是 `tmp-*`** → 189 条历史断链长期钉红门禁（已修）。
+### 4.1 在错的方向上打补丁
+
+2.0.24 为防噪音刷屏加了去重，key 是 `subject + reason`。为修「同仓库不同 issue 被合并」，2.0.26 把 key 改成 `subject+reason+分钟` —— 结果**同一 subject 隔一分钟就变成 2 条新条目，去重完全失效**。
+
+正确解法（2.0.27）：key 只含 `subject + reason`；不同 issue 靠 **subject 自己带编号**（`repo:acme/x#42`）。**先想清楚「什么算同一个事件」，再写 key。**
+
+### 4.2 复现失败不代表缺陷不存在
+
+B 组报「`hub_inbox` drop 会抹掉并发写入的事件」，我上次**没复现出来就跳过了**。原因是把"并发写入"放在了 `execute` **之前** —— 那时入口的 `readUnrouted()` 也能读到它。
+
+真正窗口在 `execute` **内部**。2.0.34 精确复现并修复（改走 `unroutedMutator`，锁内基于 disk 最新值计算）。
+
+### 4.3 测试假过的四种形态（都实际发生过）
+
+| 形态 | 实例 | 修法 |
+|---|---|---|
+| 断言了不存在的渲染路径 | 断言「等待回复」出现在 `panel-harness` 渲染里 —— 行标题走宿主 Orbit 组件，裸 harness 里那条分支不成立 | 单测只钉服务端判据；视觉用真实 Chromium 验 |
+| 用错注册项 | 用 `name: 'main'` 测会话右栏（那本来就是全局面板）—— **永远通过** | 改用 `sidebar.right.pane.tab` |
+| 时序模拟不对 | 并发写入放在 execute 之前，注入旧算法后测试仍 pass | 改钉**契约**（mutator 收到的 base 必须是磁盘最新值） |
+| 匹配到注释/打印行 | 安装脚本测试匹配到注释里的 `Set-Content`、匹配到 `Write-Output` 里的回滚指令打印 → 删掉真正的 catch 回滚仍 pass | 过滤注释行与 `Write-Output` 行 |
+
+**判据**：写完测试必须**注入缺陷验证它会红**。注入后仍绿 = 空转。
+
+### 4.4 Python heredoc 把 `\b` 写成退格符
+
+用 Python 改 JS 正则时，`\b` 被写成真实退格符（0x08）、`\u0000` 被写成真实 NUL 字节 —— 文件语法直接坏掉，而 `node --check` 在控制字符存在时**可能仍报通过**。
+
+**修法**：改用 node 脚本或按行号替换；每次改完检查 `0x08`/NUL 残留。
+
+### 4.5 `sync-profile --repair` 绕过 pnpm 版本声明
+
+它直接重建硬链接，文件是新的、`package.json` 声明停在旧值 → 下次 `pnpm install` **静默降级**。两天内实际复发两次。
+
+**修法**：`scripts/check-profile-version.mjs`，已加进 `UPDATING.md` 发版流程第 7b 步。
+
+### 4.6 门禁自证比没有门禁更危险
+
+`ui-audit` 的「写死颜色」整块剔除 `PORTED_CSS` → 往里写 hex 检出恒为 0；「自造 token」的官方集合是从我们自己的 `PORTED_CSS` 抓的 → 先写进去就自证通过。
+
+它给出「11/11 满分」的假信号。2.0.28 修复，并加了 4 条门禁自检（注入 hex 必须检出、编造 token 必须检出）。
+
+### 4.7 版本号靠叙述会一错到底
+
+我连续多轮说"运行 2.0.13"，**从未核实**。真实是 2.0.29（文件 mtime 比宿主启动早 6 分钟）。
+
+**判据**：读 `node_modules/<pkg>/package.json` 的 `version`，不看声明、不看叙述。
+
+---
+
+## 五、关键判据速查
+
+```sh
+# 全量
+DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs
+
+# 门禁（41 项）
+DSH_SUPERAGENT_OFFLINE=1 node scripts/preflight.mjs --fast
+
+# UI 体检（11 项）
+node scripts/ui-audit.mjs
+
+# 本机部署一致性（不在 CI 里）
+node scripts/check-profile-version.mjs        # 查
+node scripts/check-profile-version.mjs --fix  # 对齐声明
+```
+
+**真实运行版本怎么查**：读 `D:/DeepSeek Harness/home/profiles/desktop/node_modules/dsh-session-superagent/package.json` 的 `version`；再比它的 mtime 与宿主进程 `StartTime`。
