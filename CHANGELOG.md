@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.11] - 2026-12-02
+
+### Fixed
+
+- **派出去的守在自己面板上不可见、也管不了**（2.0.10 遗留的半边）。`/state` 与 `watch_status` 的可见性、面板的跨会话写保护，原本都只按 `sessionId` 判断，于是 Hub 建给别人的守：接收方看得到、**建守人看不到也改不了/停不了**。现在三处统一用 `canManageWatcher`。
+- **`watch_status` 会列出所有会话的守**：以前直接把整份 `watchers` 交给视图，等于把别人的 repo / goal / 活跃时段一起抖出来（B8 那类问题在工具路径上的残留）。现在按 `canManageWatcher` 过滤，第三者看不到。
+
+### Added
+
+- `/state` 的守条目新增 `foreign` 与 `ownerSessionId`：面板能区分「这是派给我的」与「这是我派出去的」，不再让 Hub 误以为那是自己的工作对象。
+
+### 影响面
+
+- 改动 `lib/index.js`（装配与轮询主体）+ `client.js` 无关：**服务端改动，需重载宿主才生效**。
+
 ## [2.0.10] - 2026-12-02
 
 ### Fixed
