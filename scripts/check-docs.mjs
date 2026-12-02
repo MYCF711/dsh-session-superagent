@@ -9,11 +9,14 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SKIP_DIRS = new Set(['node_modules', '.git', 'tmp', 'dist'])
+// .gitignore 里是 `tmp/` 与 `tmp-*`，但这里只排了 `tmp` —— 于是 `tmp-artifacts/` 这种
+// 本机未跟踪的临时目录会把它的历史断链钉在门禁上（实测 189 条），
+// 让真正的**新**断链淹在噪声里。按 .gitignore 的同一条规则一起跳过。
 
 /** 收集仓库里的 markdown。 */
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
-    if (SKIP_DIRS.has(name)) continue
+    if (SKIP_DIRS.has(name) || name.startsWith('tmp-')) continue
     const full = join(dir, name)
     const stat = statSync(full)
     if (stat.isDirectory()) walk(full, out)
