@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.29'
+    const CLIENT_VERSION = '2.0.30'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -2459,6 +2459,18 @@ window.__ModuleLoader__.load({
       return '退避 ' + Math.ceil(left / 1000) + 's'
     }
 
+    /** 下次轮询还有多久：正常轮询时不写 nextAt，用 lastPoll + intervalSec 推算。
+     *  以前只在退避时显示，于是 14 条守里 12 条看不到节奏，用户以为没在跑。 */
+    const nextPollText = (w) => {
+      if (!w || !w.lastPoll || !w.intervalSec) return ''
+      if (w.nextAt) return ''
+      const next = Date.parse(w.lastPoll) + Number(w.intervalSec) * 1000
+      const left = next - Date.now()
+      if (!isFinite(left) || left <= 0) return '即将检查'
+      if (left > 3600 * 1000) return ''
+      return Math.ceil(left / 1000) + 's 后检查'
+    }
+
     const ageText = (iso) => {
       if (typeof iso !== 'string') return '—'
       const ms = Date.now() - Date.parse(iso)
@@ -2737,6 +2749,7 @@ window.__ModuleLoader__.load({
         filterText(w.filters),
         isolationText(w),
         backoffText(w),
+        nextPollText(w),
         historyText(w),
         receiptText(w),
         wakeLine(w),
