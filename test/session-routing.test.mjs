@@ -207,3 +207,48 @@ test('hub_route：record=false 时只判定、不落记录', async () => {
   })()
   assert.equal(after, before, '收件箱条数不得变化')
 })
+
+test('hub_route：候选自动包含「已配置过的会话」（插件无法枚举宿主会话）', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('zhuli-known-')
+  mkdirSync(dir, { recursive: true })
+  // 状态里已有：一条自守（sessionId=a）+ 一条分派（sessionId=b, owner=c）
+  const base = { provider: 'github', enabled: true, intervalSec: 60, cursor: null, seen: {},
+    lastReported: {}, cooldownMs: 0, ackLabel: '主理鱼:已处理', priority: {}, executionMode: 'inline', kind: 'issue' }
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ watchers: {
+    'o/a#session-a': { ...base, id: 'o/a#session-a', repo: 'o/a', sessionId: 'session-a' },
+    'o/b#session-b': { ...base, id: 'o/b#session-b', repo: 'o/b', sessionId: 'session-b', ownerSessionId: 'session-c' },
+  } }), 'utf8')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+
+  const bag = []
+  const mod = await import('../lib/index.js?known=' + Date.now())
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'hub' }), get: (id) => ({ id }) } : null),
+    effect: (fn) => fn(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+
+  // 不传 candidates，靠状态反推
+  const out = JSON.parse(await route.execute({ subject: 'x', rules: [{ kind: 'llm' }], format: 'json' }))
+  assert.equal(out.reason, 'llm')
+  for (const id of ['session-a', 'session-b', 'session-c']) {
+    assert.ok(out.candidates.includes(id), '候选里必须有已配置过的会话 ' + id + '，实际 ' + JSON.stringify(out.candidates))
+  }
+
+  // 调用方显式给的也要并进去，且不重复
+  const out2 = JSON.parse(await route.execute({
+    subject: 'x',
+    rules: [{ kind: 'llm' }],
+    candidates: ['session-a', 'session-extra'],
+    format: 'json',
+  }))
+  assert.ok(out2.candidates.includes('session-extra'), '显式候选必须保留')
+  assert.equal(out2.candidates.filter((v) => v === 'session-a').length, 1, '去重')
+})

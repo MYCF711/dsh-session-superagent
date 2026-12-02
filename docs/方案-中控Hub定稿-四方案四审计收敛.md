@@ -132,6 +132,29 @@ rules = [
 
 ---
 
+## 四·五、候选会话从哪来（第 3 批前必须解决的实测结论）
+
+2026-12-02 实测（读 `lib/index.js` 全部 `sessions` / `sessionQuery` 用法）：
+
+| 能力 | 服务端可用？ | 证据 |
+|---|---|---|
+| `sessions.get(id)` | ✅ | `runningSubagents` 用它判活跃 |
+| `sessionQuery.observeSession(id)` | ✅ | 同上，取 `subagentCatalog` |
+| **枚举所有会话** | ❌ **未证实可用** | 全仓只用到 `get` / `observeSession` 两个方法；没有 `list` / `all` / `query` |
+
+**这个结论影响预设设计**：`resolveTarget` 的 `candidates` 不能由插件自动填充，只能由调用方（预设）提供。
+两条路：
+
+1. **预设自己收集**：预设是一个 agent 会话，它能看到自己的上下文与工具结果，但同样拿不到「宿主里全部会话」。
+2. **`/state` 反推**：现有 `watchers` 里出现的 `sessionId` / `ownerSessionId` 是**已配置过的会话**集合 ——
+   对「路由到已配置好的项目会话」这个目标其实够用（用户原话：「分配到**以及配置好的**项目的 session id」）。
+
+**第 3 批的做法**：候选 = 状态文件里出现过的 sessionId ∪ 调用方显式传入。
+这样既不依赖未证实的枚举能力，又正好对上「已配置好的会话」这个语义。
+**若将来证实 `sessions.list` 可注入**，再加一条可选来源，不改协议。
+
+---
+
 ## 五、实施顺序
 
 | 批次 | 内容 | 为什么能独立交付 |

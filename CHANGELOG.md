@@ -2,6 +2,18 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.13] - 2026-12-02
+
+### Added
+
+- **`hub_route` 的候选自动包含「已配置过的会话」**：候选 = 调用方显式传入 ∪ 状态文件里出现过的 `sessionId` / `ownerSessionId`，并去重。
+  为什么这么取：实测插件**没有枚举宿主会话的能力** —— 全仓只用到 `sessions.get()` 与 `sessionQuery.observeSession()`，没有 `list` / `all` / `query`。
+  而「已经配过守的会话」正好就是使用者配置好的目标会话，对「分派到已配置好的项目会话」这个语义够用；将来若证实可枚举，再加一条来源即可，不改协议。
+
+### 影响面
+
+- 只改 `hub_route` 的候选构造 + 新增 `knownSessions()` 读状态：**服务端改动，需重载宿主才生效**。
+
 ## [2.0.12] - 2026-12-02
 
 ### Added
