@@ -162,7 +162,7 @@ HTTP 200 | 8242 bytes
 $ node -e "读 /tmp/dsh-state.json 遍历 watchers"
 serverVersion: 0.9.179 | routeBase: /session-superagent | giteeToken: configured
 id=MYCF711/dsh-go#session-c0a5847a-d34c-4281-8521-54384849d956 | repo=MYCF711/dsh-go | provider字段存在? false | lastDeferred="不在活跃时段（09:00-23:00），600 分钟后开始" | lastPoll=2026-11-04T14:58:25.620Z
-id=MYCF711/dsh-session-superagent#session-1e82afca-8be2-42f9-8186-2bd274e30342 | repo=MYCF711/dsh-session-superagent | provider字段存在? false | lastDeferred="未变化（304，不计入速率限制）" | lastPoll=2026-11-04T18:36:59.768Z
+id=MYCF711/dsh-session-superagent#session-1e82afca-8be2-42f9-8186-2bd274e30342 | repo=MYCF711/dsh-session-superagent | provider字段存在? false | lastDeferred="仓库没有新动静（这一轮不用处理）" | lastPoll=2026-11-04T18:36:59.768Z
 id=gitee:Ghandi/workbuddy-pro#session-543cf0b2-a992-4f9f-89c4-6ea45cb1ac96 | repo=Ghandi/workbuddy-pro | provider字段存在? false | lastDeferred=null | lastPoll=2026-11-04T18:35:42.250Z
 watcher 的字段清单: id,repo,sessionId,intervalSec,enabled,cursor,lastPoll,lastWake,lastWakeCount,lastAbsorbed,lastError,filters,batchLimit,maxWakesPerHour,sessionMaxWakes,consecutiveFailures,nextAt,lastDeferred,observe,filteredLog,filterCounts,repoAccess,lastReopened,priority,isolated,workdir,lastWorktree,activeHours,isolateKeepDays,maxIsolated,history,events,otherSessions,lastErrorKind,lastErrorAt,needsReauth,deferReason,daily,busy,silentWakes,note,title,goal
 ```
@@ -404,7 +404,7 @@ Gitee state=rejected    → 内部 state=closed | 默认过滤器: 已关闭
 
 **怎么操作**：把 3.1 那条关掉（不改其它）。
 
-**期望看到什么**：**不唤醒**。`/state` 里 `filteredLog` 出现 `{"reason":"已关闭", "number":"IKSQJH", …}`，`filterCounts` 里有 `已关闭: 1`；没有新增时 `lastDeferred` 会被清成 `未变化（304，不计入速率限制）`。
+**期望看到什么**：**不唤醒**。`/state` 里 `filteredLog` 出现 `{"reason":"已关闭", "number":"IKSQJH", …}`，`filterCounts` 里有 `已关闭: 1`；没有新增时 `lastDeferred` 会被清成 `仓库没有新动静（这一轮不用处理）`。
 
 > 注意最后这句文案：**Gitee 没有 304**，这句是 GitHub 口径的遗留（`UNCHANGED_TEXT`，`lib/index.js · UNCHANGED_TEXT`）。看到它别以为在做条件请求 —— Gitee 每轮都是真读一次列表。
 
@@ -586,7 +586,7 @@ INFO Gitee 没有 ETag 条件请求，所以这条守每轮都会真的读一次
 ## 顺带看到的（这次没动代码，只登记）
 
 1. **唤醒消息结尾写死了「写回 GitHub」** —— `lib/watch.js:215`：`做完一条就写回 GitHub，并调用 watch_ack 打上已处理标签`。Gitee 守醒来也会看到这句。
-2. **`UNCHANGED_TEXT` 写着「未变化（304，不计入速率限制）」** —— Gitee 没有 304，3.3 会看到这句。
+2. **`UNCHANGED_TEXT` 写着「仓库没有新动静（这一轮不用处理）」** —— Gitee 没有 304，3.3 会看到这句。
 3. **`watch_ack` 的失败标签表是 GitHub 措辞**（`被 GitHub 限流` / `gh 登录失效`），Gitee 429 也会套用。
 4. **自回声那行少一个空格**：`09:00:00Z我（上一轮留的）`（0.10 原文）。
 5. **建守走两套入口时容易分叉**：面板（`POST /session-superagent/watch`）与 `watch_start` 工具各有各的 id 公式，0.9.180 已统一成 `parseRepoSpec` + `gitee:` 前缀；再改其中一处必须同时改另一处，否则同一条守会有两个 id（2.5 的回归点）。
