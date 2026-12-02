@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.38] - 2026-12-03
+
+### Fixed
+
+- **「按标签路由」其实走不通**（objective 第二级叫「正则/**标签**」）：
+
+  wake 正文里明明有 `标签: p1, bug` 这一行（`lib/watch.js` 的 renderItem 加的），
+  但 `wakeSourceFacts` 从没把它提取出来 —— source 里只有 channel/repo/cause，
+  于是「按标签路由」只能靠正则去猜 subject 里**不存在**的标签文字。
+
+  现在把标签抽成 `labels: "p1,bug"` 放进 source 元数据，Hub 预设读 source 拼 subject 时就能带上。
+
+  注意：**路由本身不读 source**，subject 始终由调用方（预设）构造，这里只负责把事实交出去。
+
+### 说明
+
+- 第一版正则是 `[^
+]+`（贪婪），把「指派: @x https://…」整段吃进了标签 —— 实测 `labels` 变成 `"p1,bug 指派: @x https://…"`。
+  收紧为 `([^
+]+?)(?:s+(?:指派|https?):|$)`，在「指派」「http」或行尾处停。
+
+- 注入验证：换回贪婪写法 → 2 条测试失败；还原 → 全过。
 ## [2.0.37] - 2026-12-03
 
 ### Changed
