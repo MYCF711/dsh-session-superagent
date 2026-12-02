@@ -2,6 +2,26 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.10] - 2026-12-02
+
+### Fixed
+
+- **越权修改别人的守**：工具建守路径缺归属校验，第三个会话（既非接收方也非建守人）能把别人守的 `intervalSec` 从 60 改成 600（已实测复现）。新增唯一判据 `canManageWatcher`（`sessionId` 或 `ownerSessionId` 命中其一），issue 与 PR 两条工具路径都校验。
+- **停错守**：`owner` 反查压过 `id` 直查，同一 Hub 对同一 repo 既自守又派发时，`watch_stop` 停掉的是**派给别人**那条，自己的还在跑（与工具描述 "for the current session" 相反）。改为 `id` 直查优先、`owner` 仅兜底。
+- 新增 4 条反向用例（第三者不许改 / owner 能改 / stop 停自己那条 / 第三者停不掉别人的）。
+
+### 已知范围
+
+- 本版打通的是**工具路径**；面板的跨会话写保护与「派出去的守的可见性」仍按 `sessionId` 判断，未在本版改动。
+
+### 工装
+
+- `check-docs` 按 `.gitignore` 的 `tmp-*` 规则跳过未跟踪临时目录：此前本机 `tmp-artifacts/` 的 189 条历史断链长期把门禁钉红，真断链会淹在噪声里。
+
+### 影响面
+
+- 改动 `lib/index.js`（插件装配与轮询主体）：**服务端改动，需重载宿主才生效**。
+
 ## [2.0.9] - 2026-12-02
 
 ### Added
