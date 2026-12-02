@@ -644,3 +644,63 @@ test('去重按事件身份：不同 issue 不合并，同分钟噪音仍合并'
   assert.equal(spread.length, 1, '同一 subject 的重复动静应合并')
   assert.equal(spread[0].seenCount, 2)
 })
+
+// ── 等待回执 / 回复通道（目标里明确要求的第 4 批）──────────────────
+// 设计文档 3.3 留了一个未核实前提：插件能不能用宿主团队 API。本轮实测确认
+// 拿不到（apply 与工具执行期 ctx.get 只请求过 agents，从不请求 agentTeams），
+// 所以走「用 /state 的 history 展示『已投递、等待中』」这条分支 —— 判据全在已有字段上。
+test('receiptState：投递后未 ack = 已投递等待中；ack 之后 = 已处理', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-02T10:10:00Z')
+
+  // 发出去了，对方还没回执
+  const waiting = receiptState({ lastWake: '2026-12-02T10:00:00Z', lastAcked: null }, now)
+  assert.equal(waiting.state, 'delivered-waiting', '发出但没 ack 就是等待中')
+  assert.equal(waiting.ageMs, 10 * 60 * 1000, '要能算出等了多久')
+
+  // 对方 ack 了，且在投递之后
+  const acked = receiptState({
+    lastWake: '2026-12-02T10:00:00Z',
+    lastAcked: { at: '2026-12-02T10:05:00Z', numbers: [1] },
+  }, now)
+  assert.equal(acked.state, 'acked', 'ack 在投递之后 = 已处理')
+
+  // ack 是上一次的（早于本次投递）—— 不能当成这次已处理
+  const stale = receiptState({
+    lastWake: '2026-12-02T10:08:00Z',
+    lastAcked: { at: '2026-12-02T09:00:00Z' },
+  }, now)
+  assert.equal(stale.state, 'delivered-waiting', '旧的 ack 不能算这次的已处理')
+})
+
+test('receiptState：投递失败与从未投递要分开', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  // 投递失败 = 未送达，不是「等待中」（否则用户会以为对方在忙）
+  assert.equal(receiptState({ lastWake: 'failed: busy' }).state, 'not-delivered')
+  // 从没投递过
+  assert.equal(receiptState({}).state, 'idle')
+  assert.equal(receiptState(null).state, 'idle')
+  // 坏数据不能抛
+  assert.equal(receiptState({ lastWake: 'not-a-date' }).state, 'idle')
+})
+
+// 回执文案必须真的出现在渲染结果里。
+// 注意：不能用 panel-harness 的 render() 断言 —— 行标题走的是宿主 Orbit 组件，
+// 裸 harness 里那条分支不成立（实测 title 属性根本不存在），单测会假过。
+// 所以这里只钉住「服务端算出 receipt 并放进 /state」这一段，视觉由真实浏览器脚本验。
+test('/state 投影带 receipt：issue 与 PR 两条路径都要有', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  // 服务端判据（纯函数）
+  const r = receiptState({
+    lastWake: '2026-12-02T10:00:00Z',
+    lastAcked: null,
+  }, Date.parse('2026-12-02T10:30:00Z'))
+  assert.equal(r.state, 'delivered-waiting')
+  assert.equal(r.ageMs, 30 * 60 * 1000)
+
+  // 投影代码里两条路径都调用了 receiptState（静态断言，防只改一条）
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const hits = (src.match(/receipt: receiptState\(w\)/g) || []).length
+  assert.equal(hits, 2, 'issue 与 PR 两条投影都要带 receipt，实际 ' + hits + ' 处')
+})

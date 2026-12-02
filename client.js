@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.28'
+    const CLIENT_VERSION = '2.0.29'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -2442,6 +2442,15 @@ window.__ModuleLoader__.load({
       return (last.ok ? '上次唤醒 ' : '上次唤醒失败 ') + nums + ' · ' + ageText(last.at)
     }
 
+    /** 等待回执：投递出去之后，接收方有没有真的处理（设计文档 3.3 的分支结论）。 */
+    const receiptText = (w) => {
+      const r = w && w.receipt
+      if (!r || !r.state) return ''
+      if (r.state === 'delivered-waiting') return '已投递 · 等待回复 ' + ageText(r.since)
+      if (r.state === 'not-delivered') return '未送达'
+      return ''
+    }
+
     /** 失败退避中显示剩余秒数，否则空串。 */
     const backoffText = (w) => {
       if (!w || !w.nextAt) return ''
@@ -2729,6 +2738,7 @@ window.__ModuleLoader__.load({
         isolationText(w),
         backoffText(w),
         historyText(w),
+        receiptText(w),
         wakeLine(w),
         w.lastDeferred,
         w.goal && w.goal.objective ? 'goal · ' + String(w.goal.objective).slice(0, 80) : '',
