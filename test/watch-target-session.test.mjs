@@ -80,3 +80,32 @@ test('前后空白被裁掉：模型常把 id 包在空白里', () => {
   const r = __test.resolveSessionTarget(makeCtx({ live: ['session-self', 'session-other'] }), { targetSessionId: '  session-other  ' })
   assert.equal(r.target, 'session-other')
 })
+// ── 状态文件等价性：这条是「轻量用户零改动」的硬证据 ─────────────────────
+// 真实建一条守（走工具执行路径），断言零配置时 watcher 条目**不含** ownerSessionId。
+// 若哪天有人把它改成无条件写入，这条会红 —— 那正是我们承诺"逐字段不变"被破坏的时刻。
+
+const tools = []
+const stateDir = tempDir('zhuli-target-state-')
+const toolCtx = {
+  tools: { register: (tool) => tools.push(tool) },
+  webServer: { register: () => () => {} },
+  agents: { get: () => null, currentInitiator: () => ({ id: 'session-self' }) },
+  get: () => null, on() {}, effect: (fn) => fn(), inject: () => {},
+}
+
+test('零配置建守：watcher 条目不写入 ownerSessionId（状态文件与 2.0.8 等价）', async () => {
+  process.env.DSH_SUPERAGENT_STATE = stateDir
+  const mod = await import('../lib/index.js?target-state=' + Date.now())
+  mod.apply(toolCtx)
+  const start = tools.find((tool) => tool.name === 'watch_start')
+  assert.ok(start, 'watch_start 必须已注册')
+  await start.execute({ repo: 'acme/plain', format: 'json' })
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const state = JSON.parse(readFileSync(join(stateDir, 'watchers.json'), 'utf8'))
+  const entry = Object.values(state.watchers || {})[0]
+  assert.ok(entry, '必须建出一条守')
+  assert.equal(entry.ownerSessionId, undefined,
+    '零配置路径不得写入 ownerSessionId —— 这是"轻量用户状态文件逐字段不变"的机器可验形式')
+  assert.equal(entry.sessionId, 'session-self')
+})
