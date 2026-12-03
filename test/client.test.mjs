@@ -6454,3 +6454,28 @@ test('Hub 三栏：默认三列，900px 降两列，560px 降单列（container 
   assert.ok(!/innerWidth|clientWidth|ResizeObserver/.test(css),
     '三栏降级只能靠 container query，不能靠 JS 量宽度')
 })
+
+// ── Hub 三栏要给人看，不是给排障看 ──────────────────────────────────
+// 用户 2026-12-03 明确要求：UI 面向 user，保持简洁可读。
+// 原来「会话」栏列的是 sessionId 前 20 个字符 —— 真实 id 是
+// `session-bdb66fbf-aefb-49e1-bfbc-d7244948d903`，截断后用户既认不出是哪个会话，
+// 也不知道该拿它做什么。改成展示这个会话在盯的仓库名（`owner/repo` 一眼可辨）。
+test('Hub 会话栏显示仓库名，不显示 sessionId 截断', () => {
+  const { registrations, render } = loadClient()
+  const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
+  const SID = 'session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const snapshot = {
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'none', sshKeyPath: 'none' },
+      gh: { ok: true, version: 'gh version 2.40.0' },
+      unrouted: { count: 0, recent: [] },
+      watchers: [watcher('MYCF711/dsh-go', { id: 'MYCF711/dsh-go#x', sessionId: SID })],
+    },
+  }
+  const nodes = walk(render(desk, deskQueue(snapshot, null, {}, 'overview')))
+  const text = nodes.filter((n) => n.type === '#text').map((n) => n.text).join(' ')
+  assert.ok(!text.includes('session-aaaaaaaa'), '会话栏不该出现 sessionId 前缀（用户认不出）：' + text.slice(0, 300))
+  assert.ok(text.includes('MYCF711/dsh-go'), '会话栏该显示它在盯的仓库名：' + text.slice(0, 300))
+})
