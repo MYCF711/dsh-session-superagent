@@ -55,6 +55,12 @@ test('收件箱并发：4 进程同时各写 10 条，40 条一条都不能丢',
     }
   }
   assert.deepEqual(missing, [],
-    '这些事件被并发写覆盖掉了（静默丢弃）：' + missing.slice(0, 8).join(',') + '，共 ' + missing.length + ' 条')
+    // 失败时把现场一起报出来：只有 missing 列表不足以判断是「写丢了」还是「被去重吞了」。
+    // seenCount 能区分这两种：丢的条目 seenCount>1 说明是去重键碰撞，=1 才是真的丢了。
+    '这些事件被并发写覆盖掉了（静默丢弃）：' + missing.slice(0, 8).join(',')
+      + '，共 ' + missing.length + ' 条。现场：总条数=' + subjects.length
+      + '，worker 失败数=' + results.filter((r) => r.code !== 0).length
+      + '，dupSubjects=' + (subjects.length - new Set(subjects).size)
+      + '，seenCount>1=' + (state.unrouted || []).filter((x) => (Number(x.seenCount) || 0) > 1).length)
   assert.equal(subjects.length, procs * per, '总条数不对：' + subjects.length)
 })
