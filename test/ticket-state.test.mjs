@@ -191,3 +191,35 @@ test('Ticket：必要标识与恢复参数有明确校验', () => {
   assert.throws(() => assign(openTicket(), { assignmentId: 'a' }), /sessionId/)
   assert.throws(() => history(null), /ticket/)
 })
+
+// ── waiting 必须能区分「执行器空闲」与「等人给东西」──────────────────
+// 原来 waiting 是复合语义：executor-host.js:70 把宿主 idle 映射成 waiting
+// （执行器空闲，等它接活），而 ticket-state.wait 是从 assigned 转过来（等人/等外部条件）。
+// 下游分不清 —— 一个不该告警，一个超时该告警。
+// 取经 OpenAI Assistants 的 requires_action（独立状态 + 结构化 required_action）。
+test('waiting 带 waitReason：合法值保留，非法值收敛成 needs-input', () => {
+  const base = create({ ticketId: 't1', threadKey: 'tk', source: { eventId: 'e1' } })
+  const a = assign(base, { eventId: 'e2', sessionId: 's1', assignmentId: 'a1' })
+
+  for (const r of ['needs-human', 'executor-idle', 'needs-approval']) {
+    const w = wait(a, { eventId: 'e-' + r, waitReason: r })
+    assert.equal((w.state || w).waitReason, r, '合法 waitReason 要原样保留：' + r)
+    assert.equal((w.state || w).status, 'waiting', '状态值本身不变')
+  }
+
+  // 非法值不能抛（会打断轮询），要收敛到一个明确的默认值
+  const odd = wait(a, { eventId: 'e-odd', waitReason: 'whatever' })
+  assert.equal((odd.state || odd).waitReason, 'needs-input')
+})
+
+test('waiting 与 executor-idle 可被下游区分（这是加 waitReason 的全部意义）', () => {
+  const base = create({ ticketId: 't1', threadKey: 'tk', source: { eventId: 'e1' } })
+  const a = assign(base, { eventId: 'e2', sessionId: 's1', assignmentId: 'a1' })
+  const human = wait(a, { eventId: 'e3', waitReason: 'needs-human' })
+  const idle = wait(a, { eventId: 'e4', waitReason: 'executor-idle' })
+  const h = (human.state || human).waitReason
+  const i = (idle.state || idle).waitReason
+  assert.notEqual(h, i, '两种等待必须能分开，否则告警策略无从下手')
+  assert.equal(h, 'needs-human')
+  assert.equal(i, 'executor-idle')
+})
