@@ -2,6 +2,73 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.65] - 2026-12-04
+
+### Fixed：双盲 B 组查出的 4 个 Blocker —— 每一条都会让用户直接做错事
+
+独立审查（只看文档和 UI，不看实现思路）报出来的问题。**这些都是我自己的疏漏。**
+
+#### ① `trustedBots` 根本没有写入入口（最严重）
+
+我在 2.0.62 加了白名单，README 也写了「设 `filters.trustedBots` 即可放行 dependabot」，
+但实测：
+
+```
+mergeFilters 后 trustedBots = []            ← 写进去被静默丢弃
+normalizeFilters 后 = ["dependabot[bot]"]   ← 只有内部 normalize 认
+```
+
+`mergeFilters` 逐键处理了 9 个字段，**唯独漏了 `trustedBots`**；`watch_start` 参数表、
+`/state` 投影也都没有这个键。
+
+**后果**：用户按 README 传参 → 被静默吞掉 → 以为 dependabot 已放行 →
+实际仍被「跳过机器人」拦掉 → **漏掉安全更新而不自知**。
+
+这是「文档描述了一个不存在的开关」，比没有这个功能更糟。
+修：`mergeFilters` + `watch_start` 参数表 + `/state` 投影三处补齐。
+
+#### ② 面板仍叫用户去选「中控 Hub」，预设已改名 SuperAgent
+
+2.0.61 改了预设显示名，但面板文案和术语表没跟着改。用户按面板去新建会话里找
+「中控 Hub」——列表里只有 `SuperAgent`，找不到就以为功能没装好。
+
+修：术语表条目改成 `SuperAgent`（保留「旧称中控 Hub」做过渡），空态说明同步改。
+
+#### ③ README 安装示例写死 `@0.10.2`
+
+当前是 2.0.65，示例却让用户装 `@0.10.2`（npm 上确实存在，是个很旧的版本）。
+照抄的用户会装到一个半年前的功能集，然后发现和文档全对不上。
+
+修：去掉版本号（`add dsh-session-superagent` 默认装 latest）。
+
+#### ④ README 让用户找「中间栏」，但中栏入口早已移除
+
+`README.md` 的「界面」一节还在说「中间栏『主理鱼』」，而代码里 `conversation.view`
+槽位一次都没注册过（`AGENTS.md` 也写着「旧中栏验收后移除」）。
+
+修：改成事实 —— 左侧插件页 = 全局中枢，会话右栏 = 当前项目工作台；
+并补一句「旧版中间栏入口已移除」帮老用户过渡。顺带把「任务」页签更正为「房间」。
+
+### Fixed：其余几条（High / Medium）
+
+- **README 版本声明过期**：写着「当前版本 2.0.1｜未发布 tag / Release / npm」，
+  实际早已发布。改成 2.0.65 + 已打 tag/Release/npm。
+- **仓库根有 6 个 0 字节垃圾文件**（`=`、`Gitee`、`插件：（主理鱼）**0.9.180**（磁盘）·` 等），
+  是历史某次 shell 重定向拆开的残渣，在 GitHub 首页一眼可见。已 `git rm`（全 0 字节，无信息损失，
+  历史里仍可恢复）。
+- **工具数三处过期**：`AGENTS.md` / `MAINTENANCE.md` 写 12 个，实际 **15** 个。
+
+### 验证
+
+- 全量 **1470/1470**、fail 0
+- preflight **40 项全过**
+- `mergeFilters` 补键后实测：传 `@dependabot[bot]` → 存成 `["dependabot[bot]"]`；不传 → `[]`（旧行为不变）
+- 契约快照已更新（`watch_start` 新增 `trustedBots` 参数）
+
+### 这套双盲值得继续做
+
+这 4 条**我自己跑了 1470 个单测、40 项门禁、三轮全量，一条都没抓到** ——
+因为它们不是「代码错」，是「文档说了代码没做的事」。单测只验证代码自身，验证不到这里。
 ## [2.0.64] - 2026-12-04
 
 ### Docs：README 补上三条新能力，取经文档补官方执行篇

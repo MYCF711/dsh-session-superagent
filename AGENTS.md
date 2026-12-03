@@ -44,7 +44,7 @@ UI 模组采用**选择性官方强复刻**：只对齐会话级需要的 Ticket
 
 | 你在做什么 | 必读（按顺序） | 做完的判据 |
 |---|---|---|
-| **刚接手**，只知道有这么一个插件 | [README](./README.md) → [MAINTENANCE](./MAINTENANCE.md) | 能说清「12 个工具各干什么」「服务端改动要重启才生效」 |
+| **刚接手**，只知道有这么一个插件 | [README](./README.md) → [MAINTENANCE](./MAINTENANCE.md) | 能说清「15 个工具各干什么」「服务端改动要重启才生效」 |
 | **查现状 / 交接** | [MAINTENANCE](./MAINTENANCE.md) 的「二、当前状态」 | `git status` + `node --test` 复跑，数字与本文件对得上 |
 | **改轮询 / 唤醒 / 水位逻辑** | [docs/01-架构.md](./docs/01-架构.md) → `lib/watch.js` → [docs/回归清单.md](./docs/回归清单.md) | `node --test` 全绿 + **至少加一条反向用例** |
 | **改 Ticket / Thread / Executor / Outbox** | [设计-模块化房间.md](./docs/设计-模块化房间.md) → `lib/rooms/modular-runtime.js` → `lib/rooms/modular-outbox-host.js` | 20 房边界 PASS + worker/inline/ack/恢复测试通过 |
@@ -165,7 +165,7 @@ pm_token.txt`，**只经 shell 变量注入临时 npmrc**，不 echo、不复制
 
 ## 十、当前基线
 
-2.0.64；全量 **1470/1470**、房间边界 **20/20**、preflight **44 项**（贡献归属仅 PR CI 执行，本地 / main push 为 SKIP）、UI **11/11**。
+2.0.65；全量 **1470/1470**、房间边界 **20/20**、preflight **44 项**（贡献归属仅 PR CI 执行，本地 / main push 为 SKIP）、UI **11/11**。
 无 `webServer` 的 headless 实例已完成 `watch_start`、重新 import/apply 与 interval 恢复验收；单守异常隔离及 `lastError` 落盘有独立测试。
 真实 Chromium：Issue #58 多段添加 / 编辑 / 删除 / 保存四项通过；Issue #60「只看新评论」新建、编辑保存与两次回读 **4/4** 通过。完整 harness 的 rc.2 Orbit/Modal 三项失败已由未改 main 复现（main 57/60，本分支含 #60 为 65/68），不记为本功能通过项。
 真实 `github` 工具 `POST /markdown` 请求体端到端验证通过（无仓库副作用）。
