@@ -176,10 +176,25 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
 - 契约测试 `test/hub-preset.test.mjs` 15 条全绿；五条注入验证（去掉 `maxBytes`、加回 bash、
   删 `disabled`、`order` 撞 `ptc`、把 insert 拆成顶层行）逐条变红，还原后全绿。
 
+**维护者独立复核（2026-12-03 晚，基于本机已安装的 2.0.55 副本，不采信上文自述）**：
+
+- 从 `home/profiles/*/node_modules/.../cordis.patch.yml` 直接解析 `preset-hub` 段的全部 `name:`，
+  得到 **12 类引用**：`dsh-agent-preset` / `persona` / `agent-instructions` / `time-context` /
+  `tool-ask-user` / `tool-schedule` / `skill-filesystem` / `tool-skill` / `tool-present` /
+  `compaction-basic` / `command-compact` / `compaction-tool-result-pruner`。
+- 对执行类做点名单检（`tool-bash` / `tool-pwsh` / `tool-fs` / `tool-file` / `tool-web` /
+  `tool-subagent` / `tool-search` / `tool-write` / `tool-edit`）：**全部未命中**；`tool-github` 也未出现。
+  → 与上文「22 个工具零执行类」互为独立佐证。
+- 宿主装配冒烟 `node scripts/smoke-mount.mjs` 通过：**2.0.55，14 工具，16 路由**
+  （`watch_*` 全套 + `hub_route` / `hub_inbox` + `github` / `repo_here`）。
+- 契约测试 **17/17**（含白名单 `ALLOWED` 11 项 + `cordis:group`；另点名 8 个高危包）。
+- 三种注入由维护者亲手复现、逐条变红：`disabled` 去掉 `!`、加 `tool-web`、删 `persona` 行。
+
 **未验证**：
 
 - **真机 GUI 的模式选择器里看到「中控 Hub」** —— 需要重启本机宿主（铁律 1：由用户执行）。
   上面用的是隔离 `DSH_HOME` 的真启动 + 注册表直读，不是本机那份。
+  本机实测：磁盘已是 2.0.55，但 GUI 端口仍由旧进程持有（启动早于插件 mtime），所以**尚未看到**。
 - 老用户从「自己粘过 patch」升上来时，`$DSH_HOME/cordis.patch.yml` 里若留着旧的
   `- id: preset-hub` 块，**它会覆盖本包这份声明**（home 层在 profile 层之后应用）。
   升级时请删掉那段，否则你会看到 `maxBytes missing` 的 broken。

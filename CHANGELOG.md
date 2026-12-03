@@ -2,6 +2,23 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.56] - 2026-12-03
+
+### Docs
+
+- **`docs/Hub中控预设-agent-preset.md` 补一段「维护者独立复核」**：不采信上文自述，直接从本机已安装副本取证。
+
+  从 `home/profiles/*/node_modules/.../cordis.patch.yml` 解析 `preset-hub` 段全部 `name:`，得 **12 类引用**；
+  对九个执行类包（bash / pwsh / fs / file / web / subagent / search / write / edit）做点名单检，**全部未命中**，
+  `tool-github` 也未出现。与上文「22 个工具零执行类」互为独立佐证。
+
+  另记：宿主装配冒烟 `smoke-mount.mjs` 通过（2.0.55，14 工具，16 路由）；契约测试 17/17；
+  三种注入（`disabled` 去 `!`、加 `tool-web`、删 `persona`）由维护者亲手复现、逐条变红。
+
+### 未验证项写清了一步
+
+  原文只写「需重启本机宿主」。现在补了本机的具体状态：**磁盘已是 2.0.55，但 GUI 端口仍由旧进程持有**
+  （进程启动时间早于插件 mtime），所以还没看到 Hub。这样下一个人一眼能判断该做什么。
 ## [2.0.55] - 2026-12-03
 
 ### Fixed
