@@ -7,14 +7,17 @@
 // 事推给用户**：装插件的人应该直接看到「中控 Hub」模式，而不是先读一份 patch 教程。
 // 现在它由本包的 bundle patch 直接声明 —— 装插件 = 有预设。
 //
-// 这里把几条钉死（每一条都对应一个真实会静默出错的地方）：
-//   1. 声明必须留在 `cordis.patch.yml` 里，且是 `insert` 行（不是让用户手工加的顶层行）；
-//   2. 插件名必须都在**已知有效**的名单里（标准预设里出现过的 = 宿主确实提供）；
-//   3. **不能**有执行类工具（bash / fs / pwsh / fs-search）—— 那是 Hub 的全部意义；
-//   4. `agent-instructions` 必须带 `maxBytes` —— 漏了不是「用默认值」，而是整行 `broken`
-//      （实测：`$.maxBytes missing required value`，Hub 直接无法开会话）；
-//   5. 非浏览器 profile 里必须能自动关掉这一行（否则启动审计挂一条「等待服务」的行）；
-//   6. `order` 不能撞官方四个模式（standard 1 / ptc 2 / minimal 3 / cordis 4）。
+// ── 这份测试为什么长得像「迷你 YAML 解析器」而不是一堆正则 ──────────────────
+// 第一版是正则版，被一份独立黑盒审查打穿了五处（2026-12-03，全部可复现）：
+//   · 把 `maxBytes: 65536` 从 `agent-instructions` **挪到隔壁 `time-context` 行** ——
+//     宿主 `broken`、Hub 开不出来，而测试 15/15 全绿（正则只看「id 行后面 400 字符」）；
+//   · 往预设里加 `dsh-tool-subagent` / `dsh-tool-web` —— 真的长出 `subagent` / `web_fetch`
+//     并能实调用，测试仍全绿（白名单式 `EXEC_TOOLS` 只拦了 bash/pwsh/fs/fs-search）；
+//   · 把 `disabled` 表达式的 `!` 去掉（语义反向：web profile 里 Hub 反而消失）—— 全绿；
+//   · 插件行名写错 / 插件 `disabled` / `lib/index.js` 抛异常 —— Hub 名册照常在、
+//     工具集从 22 塌到 8、`hub_route` 全套消失，测试全绿。
+// 结论：**「包含某段文字」不算验证**（本仓 AGENTS 坑表第 7 条）。所以下面改成
+// 先把预设块解析成结构（行 / 子树 / 标量），再对结构断言；能真求值的就真求值。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -22,157 +25,380 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const PATCH = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
+const PATCH_TEXT = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
 
-/** 从 `preset-hub` 那一行往下取到下一个同级 `- id:`（或文件尾），得到预设块。 */
-function hubBlock() {
-  const lines = PATCH.split(String.fromCharCode(10))
-  const start = lines.findIndex((line) => /^\s+- id: preset-hub$/.test(line))
-  assert.notEqual(start, -1, 'cordis.patch.yml 里找不到 `- id: preset-hub` 行 —— 预设没了，装插件不会出现「中控 Hub」模式')
-  let end = lines.length
-  const indent = lines[start].search(/\S/)
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (!lines[i].trim()) continue
-    const at = lines[i].search(/\S/)
-    if (at <= indent && /^-\s/.test(lines[i].trim())) { end = i; break }
-  }
-  return lines.slice(start, end).join(String.fromCharCode(10))
+// ── 迷你 YAML（只支持本文件用到的子集：块状 map / 序列、`|` 与 `>-` 折叠标量）────
+//
+// 为什么自己写：仓库的 node_modules 里没有 js-yaml，而测试**不允许联网装包**。
+// 这个解析器只求能把 patch 读成「对象 + 数组」，不追求 YAML 全集。
+
+/** 解析一个 `|` / `>-` 块标量的内容行（已去掉公共缩进）。 */
+function foldScalar(lines, style) {
+  if (style.startsWith('|')) return lines.join('\n') + (lines.length > 0 ? '\n' : '')
+  // `>-` 与 `>`
+  return lines.join(' ').replace(/\s+/g, ' ').trim()
 }
 
-const HUB = hubBlock()
-/** 预设块里的插件名（`name: '...'`）。 */
-const pluginNames = [...HUB.matchAll(/^\s+name: '([^']+)'/gm)].map((m) => m[1])
+/** 把一段文本解析成 JS 值（对象 / 数组）。缩进用空格数，两格一级。 */
+function parseYaml(text) {
+  const raw = text.split(/\r?\n/)
+  let i = 0
+  const indentOf = (line) => line.length - line.trimStart().length
+  const isBlank = (line) => line.trim() === '' || line.trim().startsWith('#')
 
-/** 取自本机已知可用的标准预设；同一份名单也用于校验「名字是否有效」。 */
+  /** 读一个块标量：从当前行往下收集缩进更深的行。 */
+  function readBlockScalar(parentIndent) {
+    const collected = []
+    let bodyIndent = null
+    while (i < raw.length) {
+      const line = raw[i]
+      if (line.trim() === '') { collected.push(''); i += 1; continue }
+      if (indentOf(line) <= parentIndent) break
+      if (bodyIndent === null) bodyIndent = indentOf(line)
+      collected.push(line.slice(Math.min(bodyIndent, indentOf(line))))
+      i += 1
+    }
+    while (collected.length > 0 && collected[collected.length - 1] === '') collected.pop()
+    return collected
+  }
+
+  /** `!!js` 标签：保留表达式原文。 */
+  function parseInlineValue(value) {
+    const trimmed = value.trim()
+    if (trimmed.startsWith('!!js')) {
+      const body = trimmed.slice(4).trim()
+      return { __jsExpr: body.replace(/^['"]|['"]$/g, '') }
+    }
+    if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1).replace(/''/g, "'")
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1)
+    if (trimmed === 'true') return true
+    if (trimmed === 'false') return false
+    if (trimmed === '[]') return []
+    if (/^-?\d+$/.test(trimmed)) return Number(trimmed)
+    return trimmed
+  }
+
+  /** 读一个序列项（`- key: v` 或 `- v`）及其后续同项的键。 */
+  function readNode(indent) {
+    const first = raw.findIndex((line, index) => index >= i && !isBlank(line))
+    if (first < 0) { i = raw.length; return null }
+    if (first > i) i = first
+    const line = raw[i]
+    if (isBlank(line)) { i += 1; return readNode(indent) }
+    if (indentOf(line) < indent) return null
+    if (line.trim().startsWith('- ') || line.trim() === '-') return readSequence(indentOf(line))
+    return readMapping(indentOf(line))
+  }
+
+  function readSequence(indent) {
+    const out = []
+    while (i < raw.length) {
+      const line = raw[i]
+      if (isBlank(line)) { i += 1; continue }
+      if (indentOf(line) !== indent || !line.trim().startsWith('-')) break
+      const rest = line.trim().slice(1).trim()
+      i += 1
+      if (rest === '') {
+        const child = readNode(indent + 1)
+        out.push(child === null ? null : child)
+        continue
+      }
+      // `- key: value` 形式：把这一项当 map 读，先手动灌入第一个键
+      if (/^[\w$-]+:/.test(rest)) {
+        const item = {}
+        const childIndent = indent + 2
+        applyKeyValue(item, rest, childIndent)
+        // 后续同项的其它键（缩进 == childIndent）
+        while (i < raw.length) {
+          const next = raw[i]
+          if (isBlank(next)) { i += 1; continue }
+          if (indentOf(next) < childIndent) break
+          if (indentOf(next) === childIndent && /^[\w$-]+:/.test(next.trim())) {
+            const text = next.trim()
+            i += 1
+            applyKeyValue(item, text, childIndent)
+            continue
+          }
+          break
+        }
+        out.push(item)
+        continue
+      }
+      out.push(parseInlineValue(rest))
+    }
+    return out
+  }
+
+  /** 处理 `key: value` / `key:` + 子块 两种形态。 */
+  function applyKeyValue(target, text, keyIndent) {
+    const at = text.indexOf(':')
+    const key = text.slice(0, at).trim()
+    const rawValue = text.slice(at + 1).trim()
+    if (rawValue === '') {
+      const child = readNode(keyIndent + 1)
+      target[key] = child === null ? null : child
+      return
+    }
+    if (/^[|>][-+]?$/.test(rawValue)) {
+      target[key] = foldScalar(readBlockScalar(keyIndent), rawValue)
+      return
+    }
+    target[key] = parseInlineValue(rawValue)
+  }
+
+  function readMapping(indent) {
+    const out = {}
+    while (i < raw.length) {
+      const line = raw[i]
+      if (isBlank(line)) { i += 1; continue }
+      if (indentOf(line) < indent) break
+      if (indentOf(line) > indent) break
+      if (line.trim().startsWith('- ')) break
+      const text = line.trim()
+      i += 1
+      applyKeyValue(out, text, indent)
+    }
+    return out
+  }
+
+  const root = readNode(0)
+  return root
+}
+
+/** 顶层 patch 列表。 */
+const PATCH = parseYaml(PATCH_TEXT)
+
+/** `- insert:` 段里的行（本包只用一个 insert 段）。 */
+const INSERTED = (() => {
+  const inserted = []
+  for (const row of PATCH) {
+    if (row && typeof row === 'object' && Array.isArray(row.insert)) inserted.push(...row.insert)
+  }
+  return inserted
+})()
+
+const HUB = INSERTED.find((row) => row && row.id === 'preset-hub')
+const PLUGIN_ROW = INSERTED.find((row) => row && row.id === 'session-superagent')
+
+/** preset-hub 的 `config.plugins` 子树。 */
+const PLUGINS = HUB && HUB.config && Array.isArray(HUB.config.plugins) ? HUB.config.plugins : []
+const pluginNames = PLUGINS.map((row) => row && row.name).filter(Boolean)
+
+/** 各插件行的 id → 该行（用于「某个 config 挂在谁身上」这类断言）。 */
+const byId = new Map(PLUGINS.filter((row) => row && row.id).map((row) => [row.id, row]))
+
+/** 递归取全部 `name:`（含 compaction 子组里的）。 */
+function allNames(rows, out = []) {
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row !== 'object') continue
+    if (row.name) out.push(row.name)
+    if (Array.isArray(row.config)) allNames(row.config, out)
+  }
+  return out
+}
+
+// ── 判据 1：声明位置 ────────────────────────────────────────────────
+test('Hub 预设：由本包的 bundle patch 声明（insert 行），不再要用户手工导入', () => {
+  assert.ok(HUB, 'cordis.patch.yml 的 insert 段里找不到 `- id: preset-hub` —— 装插件不会出现「中控 Hub」模式')
+  // 顶层 `- id: preset-hub` 是「改一个已存在的行」：宿主只会打印 `patch: entry "preset-hub" not found`
+  // （实测 stderr 是 0 字节，走 logger），然后什么都不做 —— 静默失效。
+  const topLevel = PATCH.filter((row) => row && typeof row === 'object' && !Array.isArray(row.insert) && row.id === 'preset-hub')
+  assert.deepEqual(topLevel, [], 'preset-hub 不能是顶层补丁行（顶层只能改已存在的行，宿主会静默跳过）')
+  // 兜底路径必须真的没了：留着就是两套声明、两处会漂
+  for (const gone of ['assets/hub-preset-snippet.yml', 'scripts/install-hub-preset.ps1']) {
+    assert.equal(existsSync(join(ROOT, gone)), false, gone + ' 不该再存在 —— 预设已由 bundle patch 声明')
+  }
+})
+
+test('Hub 预设：插件本体也在同一个 insert 段里（否则预设引用的工具不存在）', () => {
+  // 独立审查实测：插件行名写错 / 被 disable / import 抛异常时，**Hub 仍然在名册里、
+  // `broken` 仍然为空、会话照样能开**，只是工具集从 22 个塌到 8 个，`hub_route` 全套消失，
+  // 且 stderr 只报插件那一行、不报 Hub。也就是说「Hub 存在」根本不能证明插件活着。
+  // 测试能做的是钉住「两个声明必须同批一起发」，宿主的静默降级另见 docs 的已知限制。
+  assert.ok(PLUGIN_ROW, 'insert 段里必须同时声明 `session-superagent` 插件本体')
+  assert.equal(PLUGIN_ROW.name, 'dsh-session-superagent', '插件行的 name 必须是本包名')
+  assert.equal(PLUGIN_ROW.disabled, undefined, '插件本体的声明不该被 disable（disabled 会让 Hub 静默降级到 8 工具）')
+})
+
+// ── 判据 2：插件名有效性 ────────────────────────────────────────────
+/** 官方 preset 里出现过的包名（本机实测存在）+ cordis 内建 Composition 行。 */
 const KNOWN_VALID = new Set([
-  '@deepseek-ai/dsh-agent-preset',
   '@deepseek-ai/dsh-persona',
   '@deepseek-ai/dsh-agent-instructions',
   '@deepseek-ai/dsh-time-context',
-  '@deepseek-ai/dsh-tool-bash',
-  '@deepseek-ai/dsh-tool-pwsh',
-  '@deepseek-ai/dsh-tool-fs',
-  '@deepseek-ai/dsh-tool-fs-search',
-  '@deepseek-ai/dsh-tool-jobs',
   '@deepseek-ai/dsh-tool-schedule',
   '@deepseek-ai/dsh-skill-filesystem',
   '@deepseek-ai/dsh-tool-skill',
   '@deepseek-ai/dsh-tool-ask-user',
   '@deepseek-ai/dsh-tool-present',
-  '@deepseek-ai/dsh-tool-todo',
-  '@deepseek-ai/dsh-tool-web',
   '@deepseek-ai/dsh-compaction-basic',
   '@deepseek-ai/dsh-command-compact',
   '@deepseek-ai/dsh-compaction-tool-result-pruner',
 ])
-/** cordis 内建的 Composition 行（不是包名）。 */
 const BUILTIN_ROWS = new Set(['cordis:group'])
-
-/** 执行类工具：Hub 一旦装上这些，就违背了「只做分派」。 */
-const EXEC_TOOLS = [
-  '@deepseek-ai/dsh-tool-bash',
-  '@deepseek-ai/dsh-tool-pwsh',
-  '@deepseek-ai/dsh-tool-fs',
-  '@deepseek-ai/dsh-tool-fs-search',
-]
-
-test('Hub 预设：由本包的 bundle patch 声明，不再要用户手工导入', () => {
-  // 声明必须在 `- insert:` 之下（bundle 层插入），不能是顶层 `- id:` 补丁行 ——
-  // 后者只能改**已存在**的行，宿主会给一句 `patch: entry "preset-hub" not found` 然后什么都不做。
-  const insertAt = PATCH.indexOf('- insert:')
-  assert.ok(insertAt >= 0, 'cordis.patch.yml 里没有 insert 段')
-  const hubAt = PATCH.indexOf('- id: preset-hub')
-  assert.ok(hubAt > insertAt, 'preset-hub 必须在 insert 段里（顶层行改不到不存在的行，会静默失效）')
-  // 保留的兜底路径必须真的没了：留着就是两套声明、两处会漂
-  for (const gone of ['assets/hub-preset-snippet.yml', 'scripts/install-hub-preset.ps1']) {
-    assert.equal(existsSync(join(ROOT, gone)), false, gone + ' 不该再存在 —— 预设已由 bundle patch 声明，留着就是让用户做插件该做的事')
-  }
-})
 
 test('Hub 预设：引用的插件名都在已知有效名单里（写错名字会静默失效）', () => {
   assert.ok(pluginNames.length >= 8, '解析到的插件名太少，结构可能变了：' + pluginNames.length)
-  for (const name of pluginNames) {
+  for (const name of allNames(PLUGINS)) {
     if (BUILTIN_ROWS.has(name)) continue
     assert.ok(KNOWN_VALID.has(name), '预设引用了未知插件：' + name + '（宿主上没有这个包，装上会静默失效）')
   }
 })
 
-test('Hub 预设：绝不能包含执行类工具（bash / pwsh / fs / fs-search）', () => {
-  for (const tool of EXEC_TOOLS) {
-    assert.ok(!pluginNames.includes(tool), 'Hub 预设里出现了执行类工具 ' + tool + ' —— 「只做分派不做执行」是该预设的全部意义')
+// ── 判据 3：不能有执行类工具（改成白名单外一律不许）──────────────────
+/**
+ * 允许出现在 Hub 预设里的插件（正面清单）。
+ *
+ * 为什么从「黑名单」改成「白名单」：黑名单天然漏项。独立审查实测往预设里加
+ * `dsh-tool-subagent` 会长出 `subagent` 并真起子代理、加 `dsh-tool-web` 会长出 `web_fetch`，
+ * 而当时只拦 bash/pwsh/fs/fs-search 的测试**全绿**。白名单的规矩是「没列进来就是不许加」，
+ * 加一个新的必须同时改这里 —— 改的时候人会看到上面这段理由。
+ */
+const ALLOWED = new Set([
+  '@deepseek-ai/dsh-persona',
+  '@deepseek-ai/dsh-agent-instructions',
+  '@deepseek-ai/dsh-time-context',
+  '@deepseek-ai/dsh-tool-schedule',
+  '@deepseek-ai/dsh-skill-filesystem',
+  '@deepseek-ai/dsh-tool-skill',
+  '@deepseek-ai/dsh-tool-ask-user',
+  '@deepseek-ai/dsh-tool-present',
+  '@deepseek-ai/dsh-compaction-basic',
+  '@deepseek-ai/dsh-command-compact',
+  '@deepseek-ai/dsh-compaction-tool-result-pruner',
+  'cordis:group',
+])
+
+test('Hub 预设：只允许白名单里的插件（多一个都不行 —— 白名单才是真正的减法）', () => {
+  for (const name of allNames(PLUGINS)) {
+    assert.ok(ALLOWED.has(name), 'Hub 预设加了白名单外的插件：' + name
+      + '。分派器不该有执行 / 联网 / 子代理能力；确需新增请同时更新 ALLOWED 与文档里的工具面清单')
+  }
+  // 明确的四个高危包再点一次名（防止有人把它们加进 ALLOWED 图省事）
+  for (const tool of ['@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search', '@deepseek-ai/dsh-tool-subagent', '@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-jobs', '@deepseek-ai/dsh-tool-workflow']) {
+    assert.ok(!allNames(PLUGINS).includes(tool), 'Hub 预设里出现了执行类工具 ' + tool + ' —— 「只做分派不做执行」是该预设的全部意义')
   }
 })
 
+// ── 判据 4：必须有 persona / 分派能力 ───────────────────────────────
 test('Hub 预设：必须有 persona 与分派所需的能力', () => {
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-persona'), '要有 persona，否则 Hub 不知道自己只做分派')
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-tool-ask-user'), 'Hub 判断不了时要能问人')
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-tool-schedule'), 'Hub 要能按时间窗收事件')
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-skill-filesystem'), 'Hub 需要能看来源清单/技能')
+  // 独立审查实测：删掉 persona 行后 Hub **正常 22 工具、零信号** ——
+  // 也就是说「只做分派」这句话根本没进 prompt，而当时没有任何断言会红。
+  const persona = byId.get('persona')
+  assert.ok(persona, '要有 persona 行，否则 Hub 不知道自己只做分派')
+  assert.equal(persona.name, '@deepseek-ai/dsh-persona')
+  assert.ok(persona.config && typeof persona.config.suffix === 'string' && persona.config.suffix.length > 200,
+    'persona 的 suffix 必须真的是一段提示词')
+  assert.ok(byId.get('tool-ask-user'), 'Hub 判断不了时要能问人')
+  assert.ok(byId.get('tool-schedule'), 'Hub 要能按时间窗收事件')
 })
 
-test('Hub 预设：agent-instructions 必须带 maxBytes（漏了整行 broken）', () => {
-  // 实测（2026-12-03，宿主 0.2.2-rc.2 真启动）：漏 maxBytes 时
-  //   agent-instructions (@deepseek-ai/dsh-agent-instructions): invalid config:
-  //     - $.maxBytes missing required value (at maxBytes)
-  // 结果不是「用默认值」，而是整条预设 `broken`，Hub 会话根本开不起来。
-  const at = HUB.indexOf('- id: agent-instructions')
-  assert.notEqual(at, -1, '预设里没有 agent-instructions')
-  const after = HUB.slice(at, at + 400)
-  assert.match(after, /maxBytes:\s*\d{4,}/, 'agent-instructions 必须显式给 maxBytes（这是必填项，不是默认值）')
-})
-
-test('Hub 预设：长会话要能压缩（compaction 组）', () => {
-  // Hub 是常驻会话：没有压缩，第一次撞上下文墙就废了。
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-compaction-basic'), '要有 compaction-basic')
-  assert.match(HUB, /isolate:\s*\n\s+compaction:\s*true/, 'compaction 组必须 isolate，否则会与主 realm 冲突')
+test('Hub 预设：skill-filesystem 必须挂官方技能目录（否则这行形同虚设）', () => {
+  // 官方 `presets/standard.patch.yml` 给 skill-filesystem 配了 `customSkillDirs`，
+  // 指向 `dsh-agent-preset` 自带的 `skills/`（实测解析到 …/@deepseek-ai/dsh-agent-preset/skills，
+  // 里面是 `dsh-doc`）。2026-12-03 只照抄了包名、没照抄这段 config：行在、服务在，
+  // 但 hub 会话看不到这些技能 —— 属于「装上了但瞎了」，静态测试也看不出来
+  // （是我把两份 preset 的子行逐个比对时才发现的）。
+  const row = byId.get('skill-filesystem')
+  assert.ok(row, 'Hub 需要能看技能/来源清单，缺 skill-filesystem 行')
+  const dirs = row.config && row.config.customSkillDirs
+  assert.ok(Array.isArray(dirs) && dirs.length >= 1, 'skill-filesystem 必须配 customSkillDirs（照抄官方 standard），否则看不到随包技能')
+  const expr = String((dirs[0] && dirs[0].__jsExpr) || dirs[0] || '')
+  assert.match(expr, /dsh-agent-preset/, 'customSkillDirs 必须指向 dsh-agent-preset 的 skills 目录（官方做法）')
+  assert.match(expr, /skills/, 'customSkillDirs 必须带上 skills 子目录')
+  assert.ok(byId.get('tool-skill'), '有 skill-filesystem 就要有 tool-skill，否则模型调不到 skill 工具')
 })
 
 test('Hub 预设：persona 必须写明「只分派、不执行」和「不许硬挑」', () => {
   // 这两句是防「派错会话」的唯一防线：派错会让 A 的事件落到 B，而 A 侧水位已推进 = 永久丢单。
-  const persona = (HUB.match(/suffix: \|([\s\S]*?)(?=\n\s{12}- id:|\n?$)/) || [])[1] || ''
-  assert.ok(persona.length > 200, 'persona suffix 不该是空的（当前 ' + persona.length + ' 字符）')
+  const persona = byId.get('persona').config.suffix
   assert.match(persona, /只做分派|不做执行/, 'persona 要写明只做分派不做执行')
   assert.match(persona, /hub_route/, 'persona 要明确告诉它用 hub_route 逐条判定')
   assert.match(persona, /unrouted|不许硬挑/, 'persona 要禁止「没命中就硬挑一个」')
   assert.match(persona, /labels/, 'persona 要提醒 subject 带 labels —— 不带的话按标签路由永远命不中')
 })
 
+// ── 判据 5：agent-instructions 的 maxBytes 必须挂在**它自己**身上 ─────
+test('Hub 预设：agent-instructions 必须带 maxBytes（漏了整行 broken）', () => {
+  // 实测（2026-12-03，宿主 0.2.2-rc.2 真启动）：漏 maxBytes 时
+  //   agent-instructions (@deepseek-ai/dsh-agent-instructions): invalid config:
+  //     - $.maxBytes missing required value (at maxBytes)
+  // 结果不是「用默认值」，而是整条预设 `broken`，Hub 会话根本开不起来。
+  //
+  // 这条以前是正则（看 id 行后 400 字符），审查把 `maxBytes` **挪到隔壁 time-context 行**
+  // 就绕过去了：宿主 broken，测试仍全绿。所以现在读结构。
+  const row = byId.get('agent-instructions')
+  assert.ok(row, '预设里没有 agent-instructions 行')
+  assert.ok(row.config && Number.isFinite(row.config.maxBytes) && row.config.maxBytes >= 4096,
+    'agent-instructions 自己的 config 里必须有 maxBytes（这是必填项，不是默认值）：' + JSON.stringify(row.config))
+  // 反向：不许把 maxBytes 挪到别的行上充数
+  for (const [id, other] of byId) {
+    if (id === 'agent-instructions' || !other.config || Array.isArray(other.config)) continue
+    assert.equal(other.config.maxBytes, undefined, 'maxBytes 是 agent-instructions 的必填项，不该出现在 ' + id + ' 行上')
+  }
+})
+
+// ── 判据 6：压缩组结构必须与官方一致 ─────────────────────────────────
+test('Hub 预设：压缩组必须 isolate（否则 preset 服务报错）', () => {
+  // 独立审查实测：删掉 isolate 后宿主报
+  //   broken: Preset services require isolate realms: compaction, toolResultPruner
+  // 但「删掉整个 compaction 组」Hub 照样 22 工具 —— 所以这条是**策略**断言（Hub 要能扛长会话），
+  // 不是宿主要求。理由写在断言消息里，免得后来人以为可以随手删。
+  const group = byId.get('compaction')
+  assert.ok(group, 'Hub 是常驻会话：没有压缩，第一次撞上下文墙就废了')
+  assert.equal(group.name, 'cordis:group')
+  assert.equal(group.group, true)
+  assert.deepEqual(group.isolate, { compaction: true, toolResultPruner: true },
+    'isolate 必须与官方 standard 预设逐字一致（缺了宿主会报 Preset services require isolate realms）')
+  const names = allNames(Array.isArray(group.config) ? group.config : [])
+  assert.ok(names.includes('@deepseek-ai/dsh-compaction-basic'), '要有 compaction-basic')
+  assert.ok(names.includes('@deepseek-ai/dsh-command-compact'), '要有 command-compact')
+})
+
+// ── 判据 7：结构与 order ────────────────────────────────────────────
 test('Hub 预设：结构与官方 preset 同构（id / name / config.id / plugins）', () => {
-  assert.match(HUB, /^\s+- id: preset-hub$/m, '行 id 必须是 preset-hub')
-  assert.match(HUB, /^\s+name: '@deepseek-ai\/dsh-agent-preset'$/m, 'name 必须是 agent-preset 包')
-  assert.match(HUB, /^\s+id: hub$/m, 'config.id 必须是 hub（预设列表按它对上）')
-  assert.match(HUB, /^\s+name: 中控 Hub$/m, '要有人看得懂的名字（模式选择器里显示它）')
-  assert.match(HUB, /^\s+plugins:$/m)
+  assert.equal(HUB.id, 'preset-hub', '行 id 必须是 preset-hub')
+  assert.equal(HUB.name, '@deepseek-ai/dsh-agent-preset', 'name 必须是 agent-preset 包')
+  assert.equal(HUB.config.id, 'hub', 'config.id 必须是 hub（预设列表按它对上）')
+  assert.equal(HUB.config.name, '中控 Hub', '要有人看得懂的名字（模式选择器里显示它）')
+  assert.ok(typeof HUB.config.description === 'string' && HUB.config.description.length > 10, '要有 description（选择器副标题）')
+  assert.ok(Array.isArray(HUB.config.plugins) && HUB.config.plugins.length >= 8, 'plugins 数量明显不对')
 })
 
 test('Hub 预设：order 不与官方四个模式冲突', () => {
-  const order = Number((HUB.match(/^\s+order:\s*(\d+)$/m) || [])[1])
-  assert.ok(Number.isFinite(order), '预设要有数字 order')
+  const order = HUB.config.order
+  assert.ok(Number.isInteger(order), '预设要有整数 order')
   assert.ok(![1, 2, 3, 4].includes(order), 'order 撞了官方模式（standard 1 / ptc 2 / minimal 3 / cordis 4）：' + order)
-  assert.ok(order >= 5, 'order 应排在官方四个之后：' + order)
 })
 
-test('Hub 预设：非浏览器 profile 里能自动关掉（否则启动审计多一条悬空行）', () => {
-  // agent-preset 的声明需要 `agentPresets` 服务，它由 `@deepseek-ai/dsh-web-app` 提供。
-  // headless/CLI profile 没有这个 bundle：不关掉的话这一行会以「等待服务」永久挂着。
-  assert.match(
-    HUB,
-    /disabled:\s*!!js[\s\S]{0,200}startedBundles[\s\S]{0,120}dsh-web-app/,
-    'preset-hub 行必须有基于 startedBundles 的 disabled 表达式（无 web-app 的 profile 里自动跳过）',
-  )
+// ── 判据 8：disabled 守卫要真的求值，不只看字符串 ─────────────────────
+/** 用两个假的 profileContext 真求值一次 disabled 表达式。 */
+function disabledValue(startedBundles) {
+  const expr = HUB.disabled && HUB.disabled.__jsExpr
+  assert.ok(expr, 'preset-hub 行必须有 disabled 表达式（否则 headless profile 里会挂一条等待服务的行）')
+  const ctxStub = { get: (key) => (key === 'profileContext' ? { name: 'probe', startedBundles } : undefined) }
+  // eslint-disable-next-line no-new-func -- 与 loader 同一语义：表达式里能直接用 ctx 上的服务
+  return new Function('ctx', 'with (ctx) { return (' + expr + ') }')(ctxStub)
+}
+
+test('Hub 预设：disabled 守卫在两种 profile 下都求值正确（不是只看写法）', () => {
+  // 独立审查实测：把表达式里的 `!` 去掉（语义反向）后，web profile 里 Hub **消失**，
+  // 而当时的测试只正则匹配 "startedBundles...dsh-web-app"，全绿通过。
+  assert.equal(disabledValue(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-session-superagent']), false,
+    '浏览器型 profile（有 web-app）里必须启用，否则装了插件也看不到「中控 Hub」')
+  assert.equal(disabledValue(['@deepseek-ai/dsh-base', 'dsh-session-superagent']), true,
+    'base-only / headless profile（无 web-app）里必须跳过，否则启动审计挂一条「等待服务」')
+  assert.equal(disabledValue([]), true, '拿不到 bundle 列表时也必须跳过（宁可没有模式，不要悬空行）')
 })
 
-// ── 重启脚本的静态契约 ─────────────────────────────────────────────
-// `scripts/restart-dsh.ps1` 会停进程、动状态文件，出错代价高。
-// 它必须：只校验模式能用、备份+哈希校验、按端口找 pid（不按名字杀）、给回滚、不碰 cordis.patch.yml。
+// ── 重启脚本的静态契约（与本预设无关，历史包袱，保留）──────────────────
 const RESTART = readFileSync(join(ROOT, 'scripts', 'restart-dsh.ps1'), 'utf8')
 
 test('重启脚本：必须有 -WhatIf 只校验模式，且校验分支提前退出', () => {
   assert.match(RESTART, /\[switch\]\$WhatIf/, '要支持 -WhatIf')
   const whatIfAt = RESTART.indexOf('if ($WhatIf)')
   assert.ok(whatIfAt > 0, '要有 -WhatIf 分支')
-  const after = RESTART.slice(whatIfAt, whatIfAt + 400)
-  assert.match(after, /exit 0/, '-WhatIf 必须在停进程之前退出')
+  assert.match(RESTART.slice(whatIfAt, whatIfAt + 400), /exit 0/, '-WhatIf 必须在停进程之前退出')
   const stopAt = RESTART.indexOf('Stop-Process')
   assert.ok(stopAt > whatIfAt, 'Stop-Process 不能出现在 -WhatIf 分支之前')
 })

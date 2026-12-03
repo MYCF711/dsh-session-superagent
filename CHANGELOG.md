@@ -2,6 +2,52 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.55] - 2026-12-03
+
+### Fixed
+
+- **Hub 预设的 `skill-filesystem` 少抄了官方的 `customSkillDirs`：行在、服务在，但 Hub 会话看不到
+  随 `dsh-agent-preset` 发布的技能（`dsh-doc` 等）。**
+
+  官方 `dsh-web-app/presets/standard.patch.yml` 给这一行配了 `customSkillDirs`，指向
+  `@deepseek-ai/dsh-agent-preset/skills`。2.0.53 只照抄了包名、没照抄那段 config ——
+  属于「装上了但瞎了」，而且静态读 YAML 完全看不出来。是我把两份 preset 的子行逐个比对时发现的。
+
+  **这条的效应未在本机验证到**：技能本体在 `app.asar` 里，而我的隔离探针用
+  `ELECTRON_RUN_AS_NODE` 跑，`skill-filesystem` 扫不出 asar 内的技能目录 ——
+  探针里 `standard` 与 `hub` 都只列出 5 个 bundled 技能、都没有 `dsh-doc`，
+  所以「补上之后 hub 就能看到 dsh-doc」这句我没法用探针证明。
+  能证明的只有：**这行 config 与官方 standard 逐字一致**（合成后的配置里三处表达式完全相同），
+  而真机 `standard` 会话确实能看到 `dsh-doc`。改动方向是「对齐官方」，不是「我造了个新行为」。
+
+- **契约测试有八处会「假绿」，已全部重写成结构化断言 + 真求值。**
+  两份互不知情的独立审查把第一版测试打穿了，每一条都在真宿主上复现过：
+
+  | 改坏的方式 | 宿主真实反应 | 旧测试 |
+  |---|---|---|
+  | 把 `maxBytes` 挪到隔壁 `time-context` 行 | preset `broken`，Hub 开不出来 | 15/15 全绿 |
+  | 加 `dsh-tool-subagent` | 长出 `subagent`，真起子代理 | 全绿 |
+  | 加 `dsh-tool-web` | 长出 `web_fetch` | 全绿 |
+  | `disabled` 表达式去掉 `!`（语义反向） | web profile 里 Hub 消失 | 全绿 |
+  | 删掉 persona 行 | Hub 22 工具正常，「只做分派」根本没进 prompt | 全绿 |
+  | 插件行名写错一位 / 被 disable | Hub 在、`broken` 空、能开会话，**工具集 22 → 8**，`hub_route` 全套消失 | 全绿 |
+
+  改法：自己写了个只覆盖本文件用法的迷你 YAML 解析器（仓库里没有 js-yaml、测试也不许联网），
+  先解析成「行 / 子树 / 标量」再断言；`disabled` 表达式用两个假 `profileContext` **真求值**；
+  执行类工具从「黑名单」改成「白名单」（多一个都不行）。
+  **九种注入逐条验证**：把 `maxBytes` 挪行、加 subagent、加 web、加 bash、去掉 `!`、
+  删 persona、删 compaction 的 isolate、把 insert 拆成顶层行、order 撞 ptc —— 全部被抓到。
+
+### 文档
+
+- `docs/Hub中控预设-agent-preset.md` 增加「三条必须说清的边界」，都是实测出来的：
+  1. **「没有 shell」只在干净 profile 里成立**：预设只做加法，profile 层插了 `dsh-tool-bash`
+     Hub 照样拿到并能真执行（实测有 stdout）。这是宿主作用域语义，本插件修不了。
+  2. **Hub 在模式列表里 ≠ 插件活着**：插件挂不上时 Hub 仍在名册、`broken` 仍空、能开会话，
+     只是工具塌到 8 个。判据是「开个 Hub 会话看有没有 `hub_route`」。
+  3. **`github` 给了 Hub 对外写通道**（发评论需 `confirm`，写不写由模型决定、无人工审批）。
+     要纯只读中控得往 `tool-*` 那侧收，代价是打不了标。
+
 ## [2.0.54] - 2026-12-03
 
 ### Fixed

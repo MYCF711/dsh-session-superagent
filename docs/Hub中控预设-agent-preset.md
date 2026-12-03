@@ -27,6 +27,7 @@
 | 问用户 | `tool-ask-user` | ✅ 保留（判断不了时问人） |
 | 呈现 | `present` | ✅ 保留（把分派结果给人看） |
 | 指令注入 | `agent-instructions` / `time-context` | ✅ 保留 |
+| 技能目录 | `skill-filesystem` + 官方 `customSkillDirs` | ✅ 照抄（少这段 = 行在但看不到技能） |
 | 长会话压缩 | `compaction` 组 | ✅ 保留（Hub 是常驻会话，撞上下文墙就废） |
 
 **为什么要去掉 shell 和文件工具**：Hub 的职责是「收到事件 → 判断给谁 → 让插件投递」。
@@ -42,6 +43,30 @@
 
 `hub` 拿到的 22 个是：`hub_route`、`hub_inbox`、`watch_*`（11 个）、`github`、`repo_here`、
 `working_directory`、`ask_user_question`、`skill`、`present`、`schedule_*`（4 个）。
+
+### 三条必须说清的边界（都是实测出来的，不是理论担忧）
+
+**① 「没有 shell」只在干净 profile 里成立。**
+预设只做**加法**：工具是按 profile 作用域注册的，预设能加行、不能减行。所以如果
+profile 层面插了 `dsh-tool-bash`（有些第三方 bundle 会这么做），Hub 会话照样拿到 `bash`，
+而且**能真的执行**（实测 `echo HUB-EXECUTED-BASH` 有 stdout）。同理插 `dsh-tool-fs`
+会让 Hub 拿到 `read`/`write`/`edit`/`read_image`。
+
+这条不是本插件能修的 —— 它是宿主的工具作用域语义。**要保证 Hub 真的没有 shell，
+就不要在同一个 profile 里给所有会话装 shell 类工具**；`watch_doctor` 不检查这个。
+
+**② Hub 出现在模式列表里，不等于本插件活着。**
+实测：把插件行的名字写错一位、或给它 `disabled: true`、或让 `lib/index.js` 直接抛异常 ——
+**Hub 仍在名册里、`broken` 仍为空、会话照样能开**，只是工具集从 22 个塌到 8 个，
+`hub_route` / `hub_inbox` / `watch_*` / `github` 全套消失，而 stderr 只报插件那一行、不报 Hub。
+
+也就是说「模式在」不能证明「分派能用」。判据是**工具还在不在**：开一个 Hub 会话，
+看它有没有 `hub_route`。契约测试只能钉住「两个声明必须同批一起发」，管不了这种运行时降级。
+
+**③ `github` 给 Hub 留了对外写通道。**
+Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派本身不需要写，
+但工具在手上，写不写由模型自己决定、没有人工审批。
+如果你要的是纯只读中控，这一项需要往 `tool-*` 那一侧收（代价是 Hub 也没法给 issue 打标）。
 
 ---
 
@@ -92,6 +117,16 @@
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            # 官方 standard 就是这段（原样抄，别省）：少了它，这一行在、服务在，
+            # 但 Hub 会话看不到随 dsh-agent-preset 发布的技能（dsh-doc 等）。
+            config:
+              customSkillDirs:
+                - !!js >-
+                    process.getBuiltinModule('node:path').join(
+                      process.getBuiltinModule('node:path').dirname(
+                        process.getBuiltinModule('node:module').createRequire(baseUrl)
+                          .resolve('@deepseek-ai/dsh-agent-preset/package.json')),
+                      'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: present
