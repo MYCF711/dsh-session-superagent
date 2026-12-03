@@ -1115,3 +1115,46 @@ test('hub_route：llm 默认不留痕，但 record:true 必须能强制记进收
   const r3 = JSON.parse(await c.route.execute({ subject: 'Z', rules: [], candidates: [], format: 'json' }))
   assert.equal(r3.recorded, true, '真未路由必须留痕')
 })
+
+// ── 「为什么没派出去」要有可读原因（取经 Intercom 的 unassigned reason）──
+// 原来只有一个机器码 reason:'unrouted'，用户看到收件箱条目也判断不出
+// 是「规则没配」「配了但会话不在」还是「会话都在忙」—— 三种下一步动作完全不同。
+import { unroutedExplain } from '../lib/watch.js'
+
+test('unroutedExplain：四种「没派出去」给出不同且可执行的原因', () => {
+  // ① 一个候选都没有、也从没配过守
+  const a = unroutedExplain({ reason: 'unrouted', candidates: [] }, { knownSessions: 0 })
+  assert.equal(a.code, 'no-candidate')
+  assert.match(a.text, /watch_start/, '要告诉用户先配守')
+  assert.equal(a.pool.knownSessions, 0)
+
+  // ② 有候选但规则没命中 —— 与 ① 的下一步动作不同（补规则，不是配守）
+  const b = unroutedExplain({ reason: 'unrouted', candidates: ['s1', 's2'] }, { knownSessions: 2, liveSessions: 2 })
+  assert.equal(b.code, 'rule-missed')
+  assert.match(b.text, /补规则/, '要告诉用户补规则')
+  assert.equal(b.pool.candidates, 2)
+
+  // ③ 规则命中了但目标会话不可达 —— 与前两者都不同（重建会话或改规则）
+  const c = unroutedExplain({ reason: 'unrouted', candidates: ['s1'], rejectedTarget: 'gone' }, { knownSessions: 1 })
+  assert.equal(c.code, 'target-unreachable')
+  assert.match(c.text, /gone/, '要点名是哪个目标不可达')
+
+  // ④ llm 拿了候选挑不出来
+  const d = unroutedExplain({ reason: 'llm', candidates: ['s1'] }, { knownSessions: 1 })
+  assert.equal(d.code, 'llm-undecided')
+
+  // 四个 code 必须互不相同：否则「分不清」的问题只是换了个名字
+  assert.equal(new Set([a.code, b.code, c.code, d.code]).size, 4)
+})
+
+test('unroutedExplain：纯函数，不读状态、不改入参', () => {
+  const decision = { reason: 'unrouted', candidates: ['s1'] }
+  const pool = { knownSessions: 1, liveSessions: 1 }
+  const dBefore = JSON.stringify(decision)
+  const pBefore = JSON.stringify(pool)
+  unroutedExplain(decision, pool)
+  assert.equal(JSON.stringify(decision), dBefore, '不得改入参 decision')
+  assert.equal(JSON.stringify(pool), pBefore, '不得改入参 pool')
+  // 缺参也要能返回，不能抛
+  assert.ok(unroutedExplain(undefined).code)
+})

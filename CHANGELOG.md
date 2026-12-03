@@ -2,6 +2,65 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.57] - 2026-12-03
+
+### 取经外部产品，补上「分派之后」缺的那两块
+
+调研了 A2A 协议、OpenAI 两代 API、Zendesk / Intercom / Linear / JSM 的工单分派，
+写进 `docs/取经-外部产品的分派与追踪.md`（每条结论附来源 URL，抓不到的明确写抓不到）。
+
+三个完全独立的来源指向同一件事：**我们的状态说不清「为什么」**。
+
+| 结论 | A2A | OpenAI | 客服系统 |
+|---|---|---|---|
+| 「等待」必须可区分且说明等什么 | `INPUT_REQUIRED` 独立于 `WORKING` | `requires_action` 被 SDK 当终态 | unassigned reason 12 种枚举 + pool 快照 |
+| 未处理项要有「为什么还没处理」 | `TaskStatus.message` | `last_error` | 原因保留 30 天可追问 |
+
+所以本轮只做成本最低、收益最直接的两项。
+
+### Added
+
+- **`unroutedExplain()`：收件箱条目带可读原因 + 候选池快照。**
+
+  取经 Intercom：未分派会话有**封闭枚举的原因** + live pool state。
+  我们原来只有一个机器码 `reason: 'unrouted'`，用户看到条目判断不出
+  是「规则没配」「配了但会话不在」还是「候选池为空」—— **三种下一步动作完全不同**。
+
+  新增四个互不相同的 code，每个都带下一步动作：
+
+  ```
+  no-candidate         一个候选都没有 → 先 watch_start 配一个
+  rule-missed          有候选但没规则命中 → 补规则
+  target-unreachable   规则命中了但会话不在 → 重建会话或改规则
+  llm-undecided        LLM 拿了候选挑不出来 → 补明确规则或人工指定
+  ```
+
+  同时返回 `pool` 快照（候选数 / 已配置会话数 / 活会话数）。纯函数，不读状态不改入参。
+
+- **`ticket-state.wait` 增加 `waitReason`。**
+
+  取经 OpenAI 的 `requires_action`：它把「等模型」和「等我」分成两个状态，
+  且 SDK 把后者当**终态**（轮询一看到就停手、交回控制权）。
+
+  我们原来 `waiting` 是复合语义：`executor-host.js:70` 把宿主 idle 映射成 waiting
+  （执行器空闲），而 `ticket-state.wait` 是从 assigned 转过来（等人给东西）。
+  **下游分不清 —— 一个不该告警，一个超时该告警。**
+
+  不改状态值（会让 20 房边界与既有测试全崩），只加可空字段：
+  `executor-idle` / `needs-human` / `needs-approval` / `needs-input`（非法值收敛到此，不抛错）。
+
+### 没有做的（有代价，需要拍板）
+
+- **`hub_send`：主动把任务发给另一个会话并等回复。** 技术上已具备（`agents.get(id)` +
+  `agent.followup()` 都已验证），但权限面从「只判定」变成「能主动唤起别的会话」，
+  误判代价从「派错」升级成「打扰一个正在休息的会话」—— 这是有代价的改动，不擅自做。
+- **按 A2A 的 taskId 给每次分派建对象**：要定义终态、新增持久化、处理归档，是真改动。
+
+### 验证
+
+- 全量 **1648/1648**、fail 0（1644 → +4）
+- 注入验证：把四种原因压成一种 → 测试失败；把 `waitReason` 写死成一个值 → 两条测试同时失败
+- 20 房边界测试仍全过（`waitReason` 是增量字段，不改状态值）
 ## [2.0.56] - 2026-12-03
 
 ### Docs
