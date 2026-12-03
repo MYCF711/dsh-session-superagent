@@ -1,161 +1,160 @@
 # Hub 中控预设（agent preset）
 
-> DSH 的 agent 预设由 `@deepseek-ai/dsh-agent-preset` 承载，配置写在
-> `$DSH_HOME/cordis.patch.yml` 的 `- id: preset-<name>` 条目里。
-> 现有内置模式是 `standard`（order 1）；本条给出一个 `hub` 预设。
+> **现在它是插件自带的，装完就有。** 不需要粘任何 YAML、不需要跑任何脚本。
 >
-> **本文件只是一份可直接粘贴的配置片段 + 说明。不要直接改 `cordis.patch.yml`** ——
-> 按 `$DSH_HOME/AGENTS.md` 铁律 3，patch 只能走 staging + 一键脚本，由用户执行。
+> 2.0.53 起，本包的 `cordis.patch.yml` 直接声明了 `preset-hub` 这一行（bundle patch 是
+> agent preset 的官方载体，见 `@deepseek-ai/dsh-agent-preset` 的
+> `skills/dsh-doc/references/compositions.md`）。装插件 = 模式选择器里多一个「中控 Hub」。
+>
+> 2.0.53 之前这条要走「用户自己往 `$DSH_HOME/cordis.patch.yml` 粘一段 + 跑
+> 一个安装脚本」。那是**把插件该做的事推给用户**，已删除：那份片段文件与安装脚本
+> 都不存在了，别去找（历史见 2.0.53 的 CHANGELOG）。
 
 ---
 
-## 它和「标准模式」的区别
+## 它和官方模式的区别
 
-| | `standard` | `hub`（本预设） |
+| | `standard`（官方） | `hub`（本预设） |
 |---|---|---|
 | 目标 | 干活的通用 agent | **只做分派**的中控 |
-| 文件读写 | `tool-fs` / `tool-fs-search` | ❌ 去掉 |
-| shell | `tool-bash` / `tool-pwsh` | ❌ 去掉 |
-| 计划 / 委派 | `planning` / `delegation`（均为 cordis:group 复合组） | ❌ 去掉 |
-| 定时任务 | `tool-schedule` | ✅ 保留（Hub 要周期性收事件） |
+| shell | `tool-bash` / `tool-pwsh` | ❌ 没有 |
+| 文件读写 | `tool-fs` / `tool-fs-search` | ❌ 没有 |
+| 联网抓取 | `tool-web` | ❌ 没有 |
+| 计划 / 委派 / 子代理 | `planning` / `delegation` / `workflow` 等 | ❌ 没有 |
+| 分派工具 | — | ✅ `hub_route` / `hub_inbox`（本插件提供） |
+| 守与唤醒 | — | ✅ `watch_*` 全套（本插件提供） |
+| 定时任务 | `tool-schedule` | ✅ 保留（Hub 要按时间窗收事件） |
 | 问用户 | `tool-ask-user` | ✅ 保留（判断不了时问人） |
 | 呈现 | `present` | ✅ 保留（把分派结果给人看） |
 | 指令注入 | `agent-instructions` / `time-context` | ✅ 保留 |
+| 长会话压缩 | `compaction` 组 | ✅ 保留（Hub 是常驻会话，撞上下文墙就废） |
 
 **为什么要去掉 shell 和文件工具**：Hub 的职责是「收到事件 → 判断给谁 → 让插件投递」。
-给它 shell 和文件写入能力，等于给一个只该做路由的组件开了全机权限；
-一旦它判断错了，代价从「派错会话」升级成「在错误的目录里执行了命令」。**这是纯减法。**
+给它 shell 和文件写入能力，等于给一个只该做路由的组件开了全机权限；一旦它判断错了，
+代价从「派错会话」升级成「在错误的目录里执行了命令」。**这是纯减法。**
+
+实测对照（2026-12-03，宿主 0.2.2-rc.2，隔离 `DSH_HOME` 真启动）：
+
+| 预设 | 模型可见工具数 | 含 `bash`/`pwsh`/`read`/`write`/`edit`/`web_fetch`/`subagent` |
+|---|---|---|
+| `standard` | 45 | 是 |
+| `hub` | 22 | **否**（逐个核对，一个都没有） |
+
+`hub` 拿到的 22 个是：`hub_route`、`hub_inbox`、`watch_*`（11 个）、`github`、`repo_here`、
+`working_directory`、`ask_user_question`、`skill`、`present`、`schedule_*`（4 个）。
 
 ---
 
-## 配置片段
+## 怎么用
 
-粘贴到 `$DSH_HOME/cordis.patch.yml` 的顶层列表里（与 `preset-standard` 同级）：
+1. 装插件（已装就跳过）：`dsh plugin --profile <profile> add dsh-session-superagent`
+2. **重启 DSH**（预设只在启动时装配）
+3. 新建会话 → 模式选择器里选「中控 Hub」
+4. 把路由规则告诉它（例如「`MYCF711/dsh-*` 给前端会话」）。
+   没有规则时它**只记录不派**（进未路由收件箱），不会乱派 —— 这是刻意的。
+
+不想用这个模式就永远别选它。它不影响 `standard` / 任何已有会话。
+
+---
+
+## 声明长什么样
+
+在 `cordis.patch.yml` 里（**由本包发布，用户不要改**）：
 
 ```yaml
-- id: preset-hub
-  name: '@deepseek-ai/dsh-agent-preset'
-  config:
-    id: hub
-    order: 2
-    plugins:
-      - id: persona
-        name: '@deepseek-ai/dsh-persona'
-        config:
-          prefix: You are the Hub dispatcher of a DSH workspace.
-          suffix: |
-            你是「中控 Hub」，只做分派，不做执行。
+- insert:
+    - id: session-superagent
+      name: dsh-session-superagent
 
-            ## 职责
-            收到外部事件后，判断它该交给哪个**已配置好的项目会话**，让插件投递给那边。
-            你自己不读代码、不改文件、不执行命令 —— 你也没有这些工具。
-
-            ## 每轮流程
-            1. 收集本轮待处理事件。subject 按这个形状拼（**能取到的段都要带上**）：
-               `channel:<渠道> repo:<owner/name> cause:<issue|pr|repo> [labels:<a,b>]`
-               - `labels` 段来自唤醒消息的 `source.labels`（插件已经把正文里的「标签: p1, bug」抽好了，
-                 形如 `"p1,bug"`）。取不到就不写这一段，不要编。
-               - 带上 labels 之后，规则就能写 `{kind:"pattern", match:"labels:p1\b", sessionId:"..."}` 精确命中；
-                 **不带 labels 的话「按标签路由」永远没法命中** —— 这条是实测过的坑（2.0.38）。
-            2. 逐条调 `hub_route`，传入规则（有序数组，首个命中生效）：
-               - `{kind:'explicit', sessionId}` —— 人工指定，最高优先
-               - `{kind:'pattern', match:'<正则>', sessionId}` —— 按 subject 匹配
-               - `{kind:'llm'}` —— 前两类都没命中时，你从返回的 candidates 里挑
-                 **挑完必须落到动作**：要么 `watch_start` 带 `targetSessionId`（真派出去），
-                 要么承认挑不出来、传 `record: true` 让它进收件箱。
-                 `reason:'llm'` **默认不记收件箱**（否则每轮兜底都塞一条噪音，把真没人管的事件淹掉），
-                 所以「拿了候选却什么都不做」= 这个事件彻底无痕消失。
-            3. 返回 `targetSessionId` → 规则已定，不要再重复判断。
-               返回 `reason:'unrouted'` → **不要硬挑**，留在收件箱，并在报告里写「N 条未路由」。
-            4. 投递靠 `watch_start` 带 `targetSessionId`（这是建守，长期盯，不是一次性投递）。
-
-            ## 三条硬规矩
-            1. **不猜目标**：规则没命中就报未路由。派错会话 = A 项目的事件让 B 去改 B 仓库，
-               而 A 侧水位已推进 = **永久丢单**。
-            2. **不重复投递**：`queued:true` 表示目标忙、已排队，**不是失败**，不要再派一遍。
-            3. **不确定就报出来**：宁可让人看到「3 条未路由」，也不要静默丢弃。
-
-            ## 诚实边界
-            - 候选只来自「已经配过守的会话」，插件拿不到宿主全部会话列表。
-            - 你无法确认目标会话真的处理完了。
-            - 你的判断可能错，所以每条分派都要写清：事件 / 目标 / 命中的规则 id / 依据。
-      # 以下四个都是从 preset-standard 里逐个核对过的「简单条目」
-      # （name 是真实包名、没有 group/isolate/config 嵌套）。
-      # planning / compaction / delegation 是 cordis:group 复合组，**不要**在这里简化照抄，
-      # 需要它们就整段从 standard 复制过来。
-      - id: agent-instructions
-        name: '@deepseek-ai/dsh-agent-instructions'
-      - id: time-context
-        name: '@deepseek-ai/dsh-time-context'
-      - id: tool-schedule
-        name: '@deepseek-ai/dsh-tool-schedule'
-      - id: tool-ask-user
-        name: '@deepseek-ai/dsh-tool-ask-user'
-      - id: skill-filesystem
-        name: '@deepseek-ai/dsh-skill-filesystem'
-      - id: tool-skill
-        name: '@deepseek-ai/dsh-tool-skill'
-      - id: present
-        name: '@deepseek-ai/dsh-tool-present'
+    - id: preset-hub
+      name: '@deepseek-ai/dsh-agent-preset'
+      disabled: !!js "!ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-web-app')"
+      config:
+        id: hub
+        name: 中控 Hub
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are the Hub dispatcher of a DSH workspace.
+              suffix: |
+                …（只做分派、不猜目标、不重复投递、不确定就报出来）
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
 ```
 
----
+**三个不是可选项的细节**（每一条都对应一次真实失败）：
 
-## 生效方式
-
-1. 备份 `$DSH_HOME/cordis.patch.yml`；
-2. 粘贴上面的片段（`- id: preset-hub` 必须在顶层列表里，与 `preset-standard` 同级缩进）；
-3. **重启 DSH**（预设只在启动时加载）；
-4. 新建会话时选择「Hub」模式。
-
----
-
-## 未验证（必须先说清）
-
-这份配置**我没有在本机加载验证过**，原因如实说明：
-
-- 宿主代码在 `app.asar`（208 MB）内，我无法 grep 确认 `dsh-agent-preset` 对 `plugins` 数组的
-  完整校验规则（是否允许任意子集、`order` 是否必须唯一、未知插件 id 会报错还是忽略）。
-- 本机 `/api/*` 路由需要会话 cookie，我拿不到，无法查询当前已注册的预设列表。
-
-**因此：这是一份按现有 `preset-standard` 的结构推导出的配置**，增量只在于
-（a）换成更窄的插件集，（b）persona 换成 Hub 的提示词。
-
-**已验证的部分（2026-12-02，在真实 `cordis.patch.yml` 的副本上跑）**：
-
-- 片段 YAML 可解析：`id=preset-hub`、`config.id=hub`、`order=2`、**8 个插件**条目全部有效；
-- 8 个包名逐个在 `preset-standard` 里核对过，确实存在；
-- 安装脚本幂等：重复执行不会插第二次（顶层条目数保持 3）；
-- 输出文件**不带 BOM**（这是个真坑：`Set-Content -Encoding UTF8` 会写 BOM，
-  BOM 落在 YAML 第一行会让 `- id:` 变成非法 token，整个 patch 加载失败 —— 已改用
-  `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`）。
-
-**仍未验证**：宿主对 `plugins` 子集的校验规则（是否允许任意子集、`order` 是否必须唯一、
-未知 id 会报错还是忽略）—— 宿主代码在 208 MB `app.asar` 内，无法 grep。
-
-**最小验证成本**：跑安装脚本 → 重启 → 新建会话看模式列表里有没有「Hub」；约 2 分钟。
+1. **`agent-instructions` 的 `maxBytes` 是必填**。漏了不是「用默认值」，而是整行 `broken`：
+   `$.maxBytes missing required value (at maxBytes)` —— Hub 会话直接开不起来。
+2. **必须放在 `- insert:` 下面**。写成顶层 `- id: preset-hub` 是「改一个已存在的行」，
+   宿主只会给一句 `patch: entry "preset-hub" not found`，然后什么都不做 —— 静默失效。
+3. **`disabled` 守卫不能删**。`agent-preset` 声明需要 `agentPresets` 服务，它由
+   `@deepseek-ai/dsh-web-app` 提供。headless / CLI profile 没有这个 bundle，
+   不关掉的话这一行会以「等待服务」永久挂在启动审计里。
 
 ---
 
-## 用脚本安装（推荐）
+## 已验证 / 未验证
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-hub-preset.ps1
-```
+**已验证（2026-12-03，宿主 0.2.2-rc.2，两个隔离 profile 真启动）**：
 
-脚本做四件事：**备份并校验哈希** → 幂等插入 → YAML 结构自检（失败自动回滚）→ 打印回滚指令。
-**它不重启 DSH**，重启由你自己决定。
+- `agentPresets.list()` 名册里出现 `{id: "hub", name: "中控 Hub", order: 5}`，`broken` 为空；
+  官方四个模式（standard 1 / ptc 2 / minimal 3 / cordis 4）不受影响，默认仍是 `standard`。
+- `compositionInventory()` 里 hub 的 11 行全部 `fiberState: 2`（激活），无 pending、无 failed。
+- 真建一个 hub 会话（`agents.create` + `presets.mount(ctx,'hub')`）后读模型可见工具集：
+  22 个，**执行类工具零命中**（见上面的对照表）。
+- base-only（无 web-app）的 profile 真启动：`preset-hub` 行 `disabled: true`，
+  启动审计里没有悬空的「等待服务」行。
+- 契约测试 `test/hub-preset.test.mjs` 15 条全绿；五条注入验证（去掉 `maxBytes`、加回 bash、
+  删 `disabled`、`order` 撞 `ptc`、把 insert 拆成顶层行）逐条变红，还原后全绿。
 
-片段来自 `assets/hub-preset-snippet.yml`（不写在脚本里，避免 here-string 被 PowerShell 改写缩进）。
+**未验证**：
 
-如果加载失败，最可能的原因是插件 id 写错（我按 `preset-standard` 里的写法抄的，
-但没逐个核对包是否真实存在）。**回滚：删掉这段，重启即可。**
+- **真机 GUI 的模式选择器里看到「中控 Hub」** —— 需要重启本机宿主（铁律 1：由用户执行）。
+  上面用的是隔离 `DSH_HOME` 的真启动 + 注册表直读，不是本机那份。
+- 老用户从「自己粘过 patch」升上来时，`$DSH_HOME/cordis.patch.yml` 里若留着旧的
+  `- id: preset-hub` 块，**它会覆盖本包这份声明**（home 层在 profile 层之后应用）。
+  升级时请删掉那段，否则你会看到 `maxBytes missing` 的 broken。
+- Hub 会话真正跑一轮分派的端到端（需要模型 + 真事件）。
 
 ---
 
 ## 与「一键配置会话」的关系
 
-`docs/Hub中控会话-一键配置.md` 是**零依赖**做法（普通会话 + 提示词，立即能用）；
-本预设是**更彻底**的做法（工具集也是收窄的，Hub 连 shell 都没有）。
+`docs/Hub中控会话-一键配置.md` 是**零依赖**做法（普通会话 + 提示词，立即能用，
+工具面不裁剪）；本预设是**更彻底**的做法（工具集也收窄，Hub 连 shell 都没有）。
 
 两者不冲突：先用一键配置验证分派逻辑，跑顺了再换成预设获得更小的权限面。

@@ -47,7 +47,7 @@
 | 未路由收件箱（绝不静默丢弃） | ✅ | `pushUnroutedDedup` / `mergeUnrouted` / `unroutedMutator` / `hub_inbox`（看+清），上限 50、不推进水位 |
 | 注入与幂等仍由插件承担 | ✅ | `hub_route` **不投递**；注入走 `watch_start` / watch 路由 |
 | 等待回执/回复通道 | ✅ | `receiptState`（2.0.29）：`delivered-waiting` / `acked` / `not-delivered` / `idle`，`/state` 两条投影都带 `receipt` |
-| superagent 预设 | ✅ 代码就绪、**未安装** | `assets/hub-preset-snippet.yml`（9 插件）+ `scripts/install-hub-preset.ps1`；安装要改 `cordis.patch.yml`，按铁律由用户执行 |
+| superagent 预设 | ✅ **已集成进插件**（2.0.53） | `cordis.patch.yml` 直接声明 `preset-hub`（bundle patch 是 preset 的官方载体）；装插件 = 模式列表多一个「中控 Hub」，用户不再需要粘 YAML 或跑脚本。旧的 snippet + `install-hub-preset.ps1` 已删除 |
 | 每批走 PR + 全量测试 + CI | ✅ | PR #93–#125，每批双 Node CI 绿 |
 | 现有功能不退化 | ✅ | 零配置等价测试 + 1619 条全绿 |
 | **UI（最后做）** | ✅ 已实现并上线（2.0.22） | 三栏 `.dt-hub3`：会话 / Hub·分派 / 信息源；1539px 下每栏 507.66px，窄屏容器查询降级两栏/单栏。**但未取得用户正式确认**（见第三节） |
@@ -96,13 +96,18 @@
 - 已实测：写死颜色 0、`container-type` 真实存在、降级 1539px→3栏 / 905px→2栏 / 600px→1栏、搜索筛选时隐藏、会话右栏不渲染
 - **拿到用户明确确认后即可 `update_goal complete`**
 
-### 3.2 预设安装（用户执行）
+### 3.2 预设（已集成，不需要用户做任何事）
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\scripts\install-hub-preset.ps1"
-```
+2.0.53 起 `preset-hub` 由本包的 `cordis.patch.yml` 直接声明，**装插件即得「中控 Hub」模式**。
+旧的那份配置片段 + 安装脚本（让用户自己往 `$DSH_HOME/cordis.patch.yml` 粘一段）已删除
+—— 那等于把插件该做的事推给用户。
 
-已验证：备份 + 哈希校验 + 失败回滚、幂等、无 BOM、拼接干净（用假 `DSH_HOME` 实测，真实 `cordis.patch.yml` 未被改动）。装完需**重启 DSH**，模式列表才会出现「Hub」。
+隔离 `DSH_HOME` 真启动验证过：名册里 `{id: hub, order: 5}` 且 `broken` 为空、
+11 行全激活、hub 会话模型可见工具 22 个（`standard` 是 45 个）、执行类工具零命中、
+无 web-app 的 profile 里该行自动 `disabled`。**本机 GUI 里看到这个模式仍需重启宿主**（铁律 1：用户执行）。
+
+升级注意：如果 `$DSH_HOME/cordis.patch.yml` 里还留着以前手工粘的 `- id: preset-hub` 块，
+**它会覆盖本包这份声明**（home 层后应用），并因缺 `maxBytes` 变成 broken。删掉那段即可。
 
 ### 3.3 「忙时立即注入」（需用户裁决）
 

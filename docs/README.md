@@ -17,7 +17,7 @@
 | [ui-decomp/](ui-decomp/03-gap-map.md) | **UI 复用主任务**：DSH 主库素材、superagent 控件、逐页差距、宿主原语 smoke 与实施回写 |
 | [competitive-analysis](competitive-analysis.md) | 想知道和 Sweep / CodeRabbit 这类工具的差别 |
 | [设计-Hub分派与原路返回-最小方案](设计-Hub分派与原路返回-最小方案.md) | **Hub 实施的唯一依据**：逐处改动清单 + 行号 + ownerSessionId 分离 + 回执两分支 |
-| [Hub中控预设-agent-preset](Hub中控预设-agent-preset.md) | **权限面更小的 Hub**：`@deepseek-ai/dsh-agent-preset` 配置片段（去掉 shell/文件工具），含未验证项 |
+| [Hub中控预设-agent-preset](Hub中控预设-agent-preset.md) | **权限面更小的 Hub**：插件自带的 `中控 Hub` 模式（去掉 shell/文件/联网工具），装完即用 |
 | [Hub中控会话-一键配置](Hub中控会话-一键配置.md) | **要建中控 Hub 就看这份**：一段提示词 + 三步配置 + 派错的代价 |
 | [方案-中控Hub定稿-四方案四审计收敛](方案-中控Hub定稿-四方案四审计收敛.md) | **要动手做 Hub 就读这份**：四方案四审计收敛后的唯一方案、批次顺序、安全边界 |
 | [设想-中控Hub评估](设想-中控Hub评估.md) | 想往「一个中控管多会话多来源」演进：三层拆解、技术前提实测、依赖与推进顺序 |
