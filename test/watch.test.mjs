@@ -3700,3 +3700,30 @@ test('mergeUnrouted：超限时按时间丢最旧，不能把盘上更新的事�
   const merged2 = mergeUnrouted(stale, disk)
   assert.equal(merged2.filter((r) => r.subject.startsWith('NEW')).length, 50, '方向无关：永远留最新的')
 })
+
+// ── 崩溃残留锁（双盲 A 组实测：单次 writeState 阻塞 35.6 秒，事件循环完全冻结）──
+// 进程被 kill / OOM / 断电会留下锁文件。旧实现先空转满 600 次重试（约 36 秒）
+// 才在循环里判断「超过 60 秒可以回收」—— 而超龄的锁本来第一眼就该收掉。
+// 期间 10ms 心跳应触发 3560 次、实际 0 次：整个宿主所有会话一起停摆。
+test('状态写锁：超龄的残留锁必须立刻回收，不能空转几十秒', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, utimesSync, mkdirSync, existsSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('lock-stale-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?lock-stale=' + Date.now())
+  // 造一把 5 分钟前的残留锁
+  const lockPath = join(dir, 'watchers.json.lock')
+  writeFileSync(lockPath, 'stale-owner')
+  const old = new Date(Date.now() - 5 * 60 * 1000)
+  utimesSync(lockPath, old, old)
+  const t0 = Date.now()
+  mod.__test.writeState({ watchers: {} })
+  const ms = Date.now() - t0
+  assert.ok(ms < 3000, '超龄锁应秒级回收，实际耗时 ' + ms + 'ms（旧版约 35 秒）')
+  // 写完之后锁必须已被释放，不能留残留
+  assert.equal(existsSync(lockPath), false, '自己持有的锁在 finally 里应被清掉')
+})
