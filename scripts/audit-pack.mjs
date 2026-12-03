@@ -77,15 +77,22 @@ const REQUIRED = [
   'docs/whats-new-0.9.md',
   'docs/json-契约.md',
 ]
-// 从打包输出里取文件名（最后一段），再逐条比对。
+// 从打包输出里取文件名，再逐条比对。
 // npm 每行是 `npm notice 2.7kB test/x.mjs`；pnpm 是裸文件名 `test/x.mjs`。
-// 以前只认 npm 前缀 —— 在 pnpm 布局的仓里 listed 恒为空，REQUIRED 全判缺（2026-12-03 真机）。
+//
+// 这里有个走了两次弯路的教训（2026-12-03）：
+//   ① 最初只认 `npm notice ` 前缀 → pnpm 布局下 listed 恒空、REQUIRED 全判缺；
+//   ② 改成「先过滤掉 npm 行再取名字」→ 反过来把 **npm 的文件名行也过滤没了**，
+//      本地用 pnpm 侥幸全绿，CI 用 npm 立刻 19 个必需文件全判缺。
+// 正确做法：**先剥前缀，再判空行/标题行**，不要用「排除 npm 行」的方式过滤。
 const listed = out.split(String.fromCharCode(10))
-  .map((line) => line.trim())
-  .filter((line) => line
-    && !/^npm (notice|WARN|warn|info|verb)/.test(line)
-    && !/^(Tarball|package size|unpacked size|shasum|integrity|total files)/i.test(line))
-  .map((line) => line.replace(/^npm notice\s+\S*\s*/, '').trim().split(/\s+/).pop())
+  .map((line) => line
+    .trim()
+    // 先剥掉 npm 的日志前缀（notice 行里的尺寸字段也一并去掉）
+    .replace(/^npm (notice|info)\s+\S*\s*/, '')
+    .trim())
+  .filter((line) => line && !/^(npm|Tarball|package size|unpacked size|shasum|integrity|total files)/i.test(line))
+  .map((line) => line.split(/\s+/).pop())
   .filter((name) => Boolean(name) && (name.includes('/') || /\.(md|js|mjs|json|yml|png|txt)$/.test(name) || /^(LICENSE|NOTICE|CHANGELOG|README|UPDATING|CHECKLIST|MAINTENANCE)$/i.test(name)))
 const missingRequired = REQUIRED.filter((rel) => !listed.includes(rel))
 const LEAK_PATTERNS = [
