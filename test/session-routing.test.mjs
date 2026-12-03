@@ -1158,3 +1158,50 @@ test('unroutedExplain：纯函数，不读状态、不改入参', () => {
   // 缺参也要能返回，不能抛
   assert.ok(unroutedExplain(undefined).code)
 })
+
+// ── 默认执行者（取经 codeg 的 delegation-agent-defaults）────────────────
+// 原来四级阶梯的最后一级是「未路由收件箱」—— 事件有动静、没规则命中，就只能等人来看。
+// Codeg 把这个位置做成了**一等的「委派默认值」配置**：人先挑好一个默认目标。
+//
+// 优先级必须是 explicit > pattern > **default** > llm > unrouted：
+// default 是「人已经决定过的」，llm 是「还没决定、让模型挑」——
+// 让人明确指定过的目标再去问模型，等于把决定权又收回去了。
+test('resolveTarget：default 兜底命中，且排在 llm 之前', () => {
+  const candidates = ['s1', 's2']
+
+  // pattern 命中时，default 不该抢
+  const byPattern = resolveTarget({
+    subject: 'repo:a/b', candidates,
+    rules: [{ kind: 'pattern', match: 'a/b', sessionId: 's2' }, { kind: 'default', sessionId: 's1' }],
+  })
+  assert.equal(byPattern.targetSessionId, 's2', '明确规则优先于默认值')
+  assert.equal(byPattern.reason, 'pattern')
+
+  // 没有更明确的规则 → 落到 default
+  const byDefault = resolveTarget({ subject: 'repo:x/y', candidates, rules: [{ kind: 'default', sessionId: 's1' }] })
+  assert.equal(byDefault.targetSessionId, 's1')
+  assert.equal(byDefault.reason, 'default')
+
+  // ★ 核心断言：default 与 llm 同时存在时，人设的默认值赢
+  const mixed = resolveTarget({ subject: 'repo:x/y', candidates, rules: [{ kind: 'default', sessionId: 's1' }, { kind: 'llm' }] })
+  assert.equal(mixed.targetSessionId, 's1', '人已指定默认值时，不该再让模型去挑')
+  assert.equal(mixed.reason, 'default')
+
+  // 没有 default 时，llm 的老行为不能变
+  const llmOnly = resolveTarget({ subject: 'repo:x/y', candidates, rules: [{ kind: 'llm' }] })
+  assert.equal(llmOnly.targetSessionId, null)
+  assert.equal(llmOnly.reason, 'llm')
+
+  // 空 sessionId 的 default 当作没写，不能把目标定成空串
+  const blank = resolveTarget({ subject: 'x', candidates, rules: [{ kind: 'default', sessionId: '   ' }] })
+  assert.equal(blank.targetSessionId, null, '空目标不能算命中')
+  assert.equal(blank.reason, 'unrouted')
+})
+
+test('resolveTarget：多条 default 只认第一条（幂等，不追后者）', () => {
+  const r = resolveTarget({
+    subject: 'repo:x/y', candidates: ['s1', 's2'],
+    rules: [{ kind: 'default', sessionId: 's1' }, { kind: 'default', sessionId: 's2' }],
+  })
+  assert.equal(r.targetSessionId, 's1', '第一条 default 生效，后面的不该覆盖它')
+})

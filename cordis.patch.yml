@@ -35,9 +35,17 @@
       name: '@deepseek-ai/dsh-agent-preset'
       disabled: !!js "!ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-web-app')"
       config:
-        id: hub
-        name: 中控 Hub
-        description: 只做分派、不做执行：用 hub_route 决定事件交给哪个已配置会话，投递交给插件。
+        id: superagent
+        name: SuperAgent
+        description: 超级主控：用 hub_route 决定事件交给哪个已配置会话，投递交给插件；自己不执行命令。
+        # 默认工作区：分派出去的任务默认在这个目录下干活（绝对路径；留空=交给目标会话自己决定）。
+        # 这是**声明**不是执行 —— 本预设没有 shell/写文件工具，它只是把值传给 watch_start。
+        workdir: ""
+        # 默认派给哪个 agent 预设。**留空 = 动态读取**：由宿主的 agentPresets 服务列出当前可选预设，
+        # 用 sat_presets 工具现查现用；填了值就用它。
+        # 刻意不在这里写死 standard/ptc/minimal 等枚举 —— 预设会被装/卸/改名，
+        # 写死的清单迟早变成「列着一个已经不存在的选项」。
+        delegatePreset: ""
         # The shipped four are standard(1) / ptc(2) / minimal(3) / cordis(4);
         # 5 keeps Hub last in the roster instead of reordering someone's list.
         order: 5

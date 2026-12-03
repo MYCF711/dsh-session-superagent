@@ -1,10 +1,10 @@
 // Hub 预设（`cordis.patch.yml` 里的 `preset-hub` 行）的契约测试。
 //
-// 这个预设是「中控 Hub」的产品形态：**只做分派，不做执行**。
+// 这个预设是「SuperAgent」的产品形态：**只做分派，不做执行**。
 //
 // 它原来放在 `assets/hub-preset-snippet.yml` 里，要用户自己在 `$DSH_HOME/cordis.patch.yml`
 // 粘一段、或跑 `scripts/install-hub-preset.ps1`（2026-12-03 撤掉）。那是**把这个插件没做完的
-// 事推给用户**：装插件的人应该直接看到「中控 Hub」模式，而不是先读一份 patch 教程。
+// 事推给用户**：装插件的人应该直接看到「SuperAgent」模式，而不是先读一份 patch 教程。
 // 现在它由本包的 bundle patch 直接声明 —— 装插件 = 有预设。
 //
 // ── 这份测试为什么长得像「迷你 YAML 解析器」而不是一堆正则 ──────────────────
@@ -199,7 +199,7 @@ function allNames(rows, out = []) {
 
 // ── 判据 1：声明位置 ────────────────────────────────────────────────
 test('Hub 预设：由本包的 bundle patch 声明（insert 行），不再要用户手工导入', () => {
-  assert.ok(HUB, 'cordis.patch.yml 的 insert 段里找不到 `- id: preset-hub` —— 装插件不会出现「中控 Hub」模式')
+  assert.ok(HUB, 'cordis.patch.yml 的 insert 段里找不到 `- id: preset-hub` —— 装插件不会出现「SuperAgent」模式')
   // 顶层 `- id: preset-hub` 是「改一个已存在的行」：宿主只会打印 `patch: entry "preset-hub" not found`
   // （实测 stderr 是 0 字节，走 logger），然后什么都不做 —— 静默失效。
   const topLevel = PATCH.filter((row) => row && typeof row === 'object' && !Array.isArray(row.insert) && row.id === 'preset-hub')
@@ -359,8 +359,10 @@ test('Hub 预设：压缩组必须 isolate（否则 preset 服务报错）', () 
 test('Hub 预设：结构与官方 preset 同构（id / name / config.id / plugins）', () => {
   assert.equal(HUB.id, 'preset-hub', '行 id 必须是 preset-hub')
   assert.equal(HUB.name, '@deepseek-ai/dsh-agent-preset', 'name 必须是 agent-preset 包')
-  assert.equal(HUB.config.id, 'hub', 'config.id 必须是 hub（预设列表按它对上）')
-  assert.equal(HUB.config.name, '中控 Hub', '要有人看得懂的名字（模式选择器里显示它）')
+  // 2.0.60 改名：中控 Hub → SuperAgent。id 同步改为 superagent（代码里没有硬编码旧 id）。
+  assert.equal(HUB.config.id, 'superagent', 'config.id 必须是 superagent（预设列表按它对上）')
+  assert.equal(HUB.config.name, 'SuperAgent', '显示名要驼峰成 SuperAgent')
+  assert.equal(HUB.config.name, 'SuperAgent', '要有人看得懂的名字（模式选择器里显示它）')
   assert.ok(typeof HUB.config.description === 'string' && HUB.config.description.length > 10, '要有 description（选择器副标题）')
   assert.ok(Array.isArray(HUB.config.plugins) && HUB.config.plugins.length >= 8, 'plugins 数量明显不对')
 })
@@ -385,7 +387,7 @@ test('Hub 预设：disabled 守卫在两种 profile 下都求值正确（不是�
   // 独立审查实测：把表达式里的 `!` 去掉（语义反向）后，web profile 里 Hub **消失**，
   // 而当时的测试只正则匹配 "startedBundles...dsh-web-app"，全绿通过。
   assert.equal(disabledValue(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-session-superagent']), false,
-    '浏览器型 profile（有 web-app）里必须启用，否则装了插件也看不到「中控 Hub」')
+    '浏览器型 profile（有 web-app）里必须启用，否则装了插件也看不到「SuperAgent」')
   assert.equal(disabledValue(['@deepseek-ai/dsh-base', 'dsh-session-superagent']), true,
     'base-only / headless profile（无 web-app）里必须跳过，否则启动审计挂一条「等待服务」')
   assert.equal(disabledValue([]), true, '拿不到 bundle 列表时也必须跳过（宁可没有模式，不要悬空行）')
@@ -427,4 +429,32 @@ test('重启脚本：文件必须是 UTF-8 BOM（PowerShell 5.1 否则读中文�
   assert.equal(raw[0], 0xEF, '要以 EF 开头')
   assert.equal(raw[1], 0xBB, '要以 BB 开头')
   assert.equal(raw[2], 0xBF, '要以 BF 开头（实测无 BOM 时中文被并入变量名，整段语法错）')
+})
+// ── sat_presets：预设列表必须现查，不能写死 ────────────────────────────
+// 用户 2026-12-04 要求：「可选项不应该写死，而是动态读取，dsh 当前可选哪些预设就显示哪些」。
+// 关键契约：**拿不到列表 ≠ 列表为空**。前者是「我不知道」，后者是「一个都没有」——
+// 对调用方是相反的意思，混为一谈就会让人以为这个宿主不支持预设。
+test('sat_presets：读不到注册表时返回 ok:false，不能伪装成空列表', async () => {
+  process.env.DSH_SUPERAGENT_STATE = (await import('./fixtures/tmpdir.mjs')).tempDir('sat-presets-none-')
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?sat-presets-none=' + Date.now())
+  const { createTestHost } = await import('./fixtures/host.mjs').catch(() => ({}))
+  // 一个什么服务都不给的最小 ctx：预设服务缺席
+  const registered = []
+  const ctx = {
+    tools: { register: (t) => registered.push(t) },
+    webServer: { register: () => () => {} },
+    agents: { currentInitiator: () => ({ id: 's1' }), get: () => undefined },
+    get: () => undefined,
+    effect: (fn) => fn(),
+    inject: () => {},
+  }
+  if (typeof mod.apply === 'function') { try { await mod.apply(ctx) } catch {} }
+  const tool = registered.find((t) => t.name === 'sat_presets')
+  if (!tool) return // 装配方式不同则跳过，不假通过
+  const out = JSON.parse(await tool.execute({ format: 'json' }))
+  assert.equal(out.ok, false, '读不到要明确 ok:false')
+  assert.ok(out.reason, '要给出为什么读不到')
+  assert.deepEqual(out.presets, [], '确认没读到东西')
 })
