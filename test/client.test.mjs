@@ -501,7 +501,7 @@ test('设置页用官方左栏导航（dt-settings + dt-settings-nav）', () => 
   const grid = nodes.filter((n) => String(n.props && n.props.className || '').includes('dt-settings'))
   assert.ok(grid.length >= 1, '设置页要用 dt-settings 网格')
   const links = nodes.filter((n) => String(n.props && n.props.className || '').includes('dt-settings-link'))
-  assert.equal(links.length, 6, '左栏应有 6 个分区（来源/凭证/门禁/版本与更新/诊断/goal）')
+  assert.equal(links.length, 7, '左栏应有 7 个分区（来源/凭证/门禁/版本与更新/诊断/goal/术语表）')
   const current = links.filter((n) => n.props['aria-current'] === 'page')
   assert.equal(current.length, 1, '当前分区要有 aria-current=page')
 })
@@ -1951,8 +1951,14 @@ test('设置页左栏点哪一项，右边就换哪一块（客户实拍：永�
   const bodyOf = (section) => {
     const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
     const text = walk(render(desk, queue(section))).filter((n) => typeof n.text === 'string').map((n) => n.text).join(' | ')
-    const at = text.indexOf('会话 goal |')   // 跳过多出来的导航按钮
-    return at >= 0 ? text.slice(at + 10) : text
+    // 跳过多出来的导航按钮：按**最后一个**导航项定位，再加长按它的字面长度取偏移。
+    // 写死 indexOf('会话 goal |') + 10 会随导航项增减而失效（2.0.59 加了「术语表」就错位了）。
+    const NAV_LAST = '术语表 |'
+    const at = text.lastIndexOf(NAV_LAST)
+    // 切掉后续分隔符与空白：导航项之间是 " | "，切完开头会留一个空格。
+    const BSEP = String.fromCharCode(92)
+    const trimSep = new RegExp('^[' + BSEP + 's|]+')
+    return at >= 0 ? text.slice(at + NAV_LAST.length).replace(trimSep, '') : text
   }
   // 根因：React 会把 `key` 从 props 剥掉，靠 `props.key` 找子节点在真机上是 undefined。
   assert.match(bodyOf('source'), /^来源/, 'source 应显示来源')
@@ -2063,8 +2069,11 @@ test('总览要显示「有动作率」（《为什么做这个产品》：没�
       watchers: [watcher('a/b', { quality: { itemsWoken: 10, itemsAcked: 7, actionRate: 0.7 } })],
     },
   }
-  const text = walk(render(desk, deskQueue(snap))).filter((n) => typeof n.text === 'string').map((n) => n.text).join(' | ')
-  assert.match(text, /有动作/, '总览要有这个指标')
+  // 2.0.59 起这个指标从首屏统计卡移到「判定」页（首屏只留：在盯多少 / 有没有异常 / 有没有要我处理的）。
+  // 但它**必须仍然可见** —— 没有这个数，「不打断」就只是信念。所以两页都渲染，断言合计可见。
+  const textOf = (tab) => walk(render(desk, deskQueue(snap, null, {}, tab))).filter((n) => typeof n.text === 'string').map((n) => n.text).join(' | ')
+  const text = textOf('overview') + ' | ' + textOf('judge')
+  assert.match(text, /有动作/, '有动作率必须可见（首屏或判定页）')
   assert.match(text, /7 \/ 10/, '要显示 ack 数 / 叫醒数：' + text.slice(0, 200))
 })
 

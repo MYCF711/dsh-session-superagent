@@ -16,13 +16,24 @@ import { fileURLToPath } from 'node:url'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const clientSource = readFileSync(join(ROOT, 'client.js'), 'utf8')
 
-// ① 抽术语表（Modal 里的 KeyValues rows）
-const glossaryTitle = /title:\s*[^\n]*?术语表'/.exec(clientSource)
-const glossaryStart = glossaryTitle ? glossaryTitle.index : -1
-const glossaryBlock = glossaryStart < 0 ? '' : clientSource.slice(
-  glossaryStart,
-  clientSource.indexOf(']) })))', glossaryStart),
-)
+// ① 抽术语表。
+// 2.0.59 起术语数据抽成 `glossaryRows()` 函数（弹层与设置页共用一份，避免两处漂移），
+// 所以优先认函数体；老写法（直接内联在 Modal 里）仍然兜底 —— 别让脚本只认一种形状，
+// 否则重构一次术语表就会「审计说全都没解释」。
+const fnAt = clientSource.indexOf('const glossaryRows = () => [')
+const glossaryBlock = fnAt >= 0
+  ? clientSource.slice(fnAt, (() => {
+      const end = clientSource.indexOf('\n      ]', fnAt)
+      return end < 0 ? clientSource.length : end
+    })())
+  : (() => {
+      const glossaryTitle = /title:\s*[^\n]*?术语表'/.exec(clientSource)
+      const glossaryStart = glossaryTitle ? glossaryTitle.index : -1
+      return glossaryStart < 0 ? '' : clientSource.slice(
+        glossaryStart,
+        clientSource.indexOf(']) })))', glossaryStart),
+      )
+    })()
 // 值可能由品牌/配置拼接（如 `['唤醒', '...【' + BRAND + '】...']`），只取稳定的词条名。
 const terms = [...glossaryBlock.matchAll(/\[\s*'([^']+)'\s*,/g)].map((m) => ({ term: m[1], meaning: '' }))
 
