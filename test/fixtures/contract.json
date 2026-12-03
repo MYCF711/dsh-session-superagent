@@ -148,6 +148,7 @@
         "resume",
         "sessionMaxWakes",
         "targetSessionId",
+        "trustedBots",
         "workdir"
       ],
       "required": []
