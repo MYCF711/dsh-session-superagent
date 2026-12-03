@@ -29,11 +29,39 @@ try {
 }
 process.on('exit', () => { try { releaseGate() } catch { /* 尽力而为 */ } })
 
-const res = process.platform === 'win32'
-  ? spawnSync('cmd.exe', ['/c', 'npm', 'pack', '--dry-run'], { cwd: ROOT, encoding: 'utf8' })
+// 打包用哪个包管理器？
+// 本仓的 node_modules 是 pnpm 布局（symlink + .pnpm），npm pack 在这种结构上会
+// `Exit handler never called!` 崩溃（npm 11.19.0 + Node 24 实测，2026-12-03）。
+// 崩溃时输出里没有 `total files:`，于是这里读到 undefined、REQUIRED 全部判缺 ——
+// 真机表现是「npm pack 内容」门禁红，进而 prepublishOnly 失败、发不出包。
+// 所以优先用 pnpm；没有 pnpm 再退回 npm。
+const packCmd = (() => {
+  const hasPnpm = spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh',
+    process.platform === 'win32' ? ['/c', 'pnpm --version'] : ['-c', 'pnpm --version'],
+    { cwd: ROOT, encoding: 'utf8' })
+  return hasPnpm.status === 0 ? ['pnpm', ['pack', '--dry-run']] : null
+})()
+const res = packCmd
+  ? spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh',
+      process.platform === 'win32' ? ['/c', packCmd[0] + ' ' + packCmd[1].join(' ')] : ['-c', packCmd[0] + ' ' + packCmd[1].join(' ')],
+      { cwd: ROOT, encoding: 'utf8' })
   : spawnSync('npm', ['pack', '--dry-run'], { cwd: ROOT, encoding: 'utf8' })
 const out = String(res.stdout || '') + String(res.stderr || '')
-const files = (out.match(/total files:\s+(\d+)/) || [])[1]
+// 文件数：npm 输出 `total files: N`；pnpm 输出 `Tarball Contents` 段落（每行一个文件）。
+// 两种都要认，否则在 pnpm 布局的仓里这里永远是 undefined。
+const files = (out.match(/total files:s+(d+)/) || [])[1]
+  || (() => {
+    const at = out.indexOf('Tarball Contents')
+    if (at < 0) return undefined
+    const tail = out.slice(at)
+    const end = tail.indexOf('Tarball Details')
+    const body = end < 0 ? tail : tail.slice(0, end)
+    const rows = body.split(String.fromCharCode(10)).slice(1).filter((l) => {
+      const t = l.trim()
+      return t && !/^(Tarball|package size|unpacked size|shasum|integrity|total files)/i.test(t)
+    })
+    return rows.length ? String(rows.length) : undefined
+  })()
 // 之前写成固定字符串 'npm notice test/'，而实际每行是 `npm notice 2.7kB test/x.mjs`
 // —— 尺寸前缀一插进来，这条检查就永远匹配不到（等于没检查）。
 // 必需文件：装了但缺任何一个，插件要么不挂载、要么面板空白
@@ -49,18 +77,26 @@ const REQUIRED = [
   'docs/whats-new-0.9.md',
   'docs/json-契约.md',
 ]
-// 从 npm notice 行里取文件名（最后一段），再逐条比对
+// 从打包输出里取文件名（最后一段），再逐条比对。
+// npm 每行是 `npm notice 2.7kB test/x.mjs`；pnpm 是裸文件名 `test/x.mjs`。
+// 以前只认 npm 前缀 —— 在 pnpm 布局的仓里 listed 恒为空，REQUIRED 全判缺（2026-12-03 真机）。
 const listed = out.split(String.fromCharCode(10))
-  .filter((line) => line.startsWith('npm notice ') && /\s\S+$/.test(line))
-  .map((line) => line.trim().split(/\s+/).pop())
+  .map((line) => line.trim())
+  .filter((line) => line
+    && !/^npm (notice|WARN|warn|info|verb)/.test(line)
+    && !/^(Tarball|package size|unpacked size|shasum|integrity|total files)/i.test(line))
+  .map((line) => line.replace(/^npm notice\s+\S*\s*/, '').trim().split(/\s+/).pop())
+  .filter((name) => Boolean(name) && (name.includes('/') || /\.(md|js|mjs|json|yml|png|txt)$/.test(name) || /^(LICENSE|NOTICE|CHANGELOG|README|UPDATING|CHECKLIST|MAINTENANCE)$/i.test(name)))
 const missingRequired = REQUIRED.filter((rel) => !listed.includes(rel))
 const LEAK_PATTERNS = [
-  ['test/', /npm notice .*\s(test\/)/],
-  ['.tmp-', /npm notice .*\.tmp-/],
-  ['preview-panel.html', /npm notice .*preview-panel\.html/],
-  ['release/', /npm notice .*\s(release\/)/],
-  ['node_modules/', /npm notice .*node_modules\//],
-  ['.tgz', /npm notice \d+(\.\d+)?[kM]?B \S+\.tgz/],
+  ['test/', /(^|\s)npm notice .*\s(test\/)|^\s*test\//m],
+  ['.tmp-', /\.tmp-/],
+  ['preview-panel.html', /preview-panel\.html/],
+  ['release/', /(^|\s)npm notice .*\s(release\/)|^\s*release\//m],
+  ['node_modules/', /node_modules\//],
+  // `.tgz` 只查内容清单里的（带路径或 npm notice 前缀）。pnpm 会在末尾单独打印
+  // `dsh-session-superagent-2.0.51.tgz` 这个产物名，那是正常输出，不是混进包里的文件。
+  ['.tgz', /npm notice \d+(\.\d+)?[kM]?B \S+\.tgz|(^|\s)\S+\/\S+\.tgz/m],
 ]
 const leaked = []
 for (const [name, pattern] of LEAK_PATTERNS) {
