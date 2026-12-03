@@ -45,7 +45,7 @@ import {
   throttleDelayMs,
   applyWatcherAction, batchFresh, decideWake, formatWatchText,
   hasAckLabel,
-  itemTrace, nextDelayMs, normalizeFilters, passesFilters, pruneWakeTimes,
+  itemTrace, nextDelayMs, normalizeFilters, passesFilters, pruneWakeTimes, isUnsafePattern, resolveTarget,
   inActiveHours, mergePollResult, filterReason, pushFiltered, DEFAULT_FILTERS,
   staleWorktrees, worktreePlan,
 } from '../lib/watch.js'
@@ -3614,4 +3614,89 @@ test('normalizeFilters：trustedBots 必须被保留并剥掉 @ 前缀', () => {
     ['dependabot[bot]', 'renovate[bot]'])
   assert.deepEqual(normalizeFilters({}).trustedBots, [], '不填时是空数组（等于旧的一刀切行为）')
   assert.deepEqual(normalizeFilters({ trustedBots: 'not-an-array' }).trustedBots, [], '异形输入不能炸')
+})
+
+// ── 正则护栏（双盲 A 组实测：旧判据被一层括号绕过，宿主冻结 90 秒）──────────
+// 旧判据是正则套正则：/\([^)]*[+*][^)]*\)[+*]/，而 [^)]* 不能跨右括号 ——
+// 所以 `((a+))+b`、`(?:(a+))+b` 整体逃过检查，原生正则实测跑 90 秒，
+// 期间宿主事件循环 0 次触发（所有会话一起停摆）。
+// 同时旧判据把 `(feat|fix)+` 这类安全写法一刀切掉 —— 两个方向都错。
+test('isUnsafePattern：多包一层括号不能绕过护栏，安全交替必须放行', () => {
+  // 危险：全部必须拒绝（括号层数不设限）
+  const dangerous = [
+    ['(a+)+b', 'nested-quantifier'],
+    ['(a*)*', 'nested-quantifier'],
+    ['((a+))+b', 'nested-quantifier'],
+    ['(?:(a+))+b', 'nested-quantifier'],
+    ['(((a+)))+b', 'nested-quantifier'],
+    ['(a|a)+b', 'duplicate-branch-repeat'],
+    ['(a|)+b', 'empty-branch-repeat'],
+  ]
+  for (const [pat, reason] of dangerous) {
+    const got = isUnsafePattern(pat)
+    assert.ok(got, '必须拒绝但放过了：' + pat)
+    assert.equal(got.reason, reason, '拒绝原因不对：' + pat)
+  }
+  // 嵌套层的风险交替，被量化后一样会爆：`((a|a))+b` 外层组自己没写 |，
+  // 风险在里层 —— 只要被量化就必须拒绝（原因标签可以是两者之一，行为一致即可）。
+  for (const pat of ['((a|a))+b', '(((a|a)))+b']) {
+    const got = isUnsafePattern(pat)
+    assert.ok(got, '嵌套风险交替必须拒绝：' + pat)
+  }
+  // 安全：这些原生正则 1ms 跑完，不能误伤（旧判据会把带 | 的全部拒掉）
+  for (const pat of ['^repo:acme/', '(a|b)?c', '(hotfix|urgent)', '(p1|p2)+', '(feat|fix)+', '(feat|fix):\\s*(add|remove)']) {
+    assert.equal(isUnsafePattern(pat), null, '安全写法被误伤：' + pat)
+  }
+})
+
+// H3（双盲 A 组实测）：漏写 match 的规则原来会变成空正则 → 匹配一切，
+// 而且 targetSessionId 非空所以不进收件箱，用户看到「一切正常」。
+test('resolveTarget：pattern 规则漏写 match 必须跳过，不能变成全匹配', () => {
+  for (const bad of [undefined, null, 0, '', '   ']) {
+    const r = resolveTarget({
+      subject: 'channel:slack msg-999', candidates: ['A'],
+      rules: [{ kind: 'pattern', match: bad, sessionId: 'A' }],
+    })
+    assert.equal(r.targetSessionId, null, '漏写 match 不能路由到任何会话：' + String(bad))
+    assert.equal(r.reason, 'unrouted')
+    assert.ok(Array.isArray(r.skipped) && r.skipped[0].reason === 'missing-match',
+      '必须留下「缺匹配式」的原因：' + JSON.stringify(r.skipped))
+  }
+})
+
+// H4：被护栏拒绝的规则要能解释，否则用户会去改一条本来正确的规则。
+test('resolveTarget：被护栏拒绝的规则必须留下原因', () => {
+  const r = resolveTarget({
+    subject: 'x', candidates: ['S1'],
+    rules: [{ kind: 'pattern', match: '((a+))+b', sessionId: 'S1' }],
+  })
+  assert.equal(r.reason, 'unrouted')
+  assert.equal(r.skipped[0].reason, 'nested-quantifier', '要说清是哪个形态被拒')
+})
+
+// ── 收件箱超限截断（双盲 A 组实测：截断方向反了，50 条新事件被过期快照整批挤掉）──
+// mergeUnrouted 的调用是 mergeUnrouted(disk, state)：盘上在前、调用方快照在后。
+// 原来写 `out.slice(out.length - MAX)` —— 保留拼接顺序的**后段**，
+// 于是总长超限时保下来的是「调用方那份可能过期的快照」，盘上更新的整批被扔。
+// 这与「没命中规则的事件不会静默丢弃」直接冲突，也会在真机上发生：
+// 面板点「添加守」时要 await precheckRepo（真实 gh api，最长 10 秒），
+// 那几秒里进收件箱的事件全部消失。
+test('mergeUnrouted：超限时按时间丢最旧，不能把盘上更新的事件整批挤掉', async () => {
+  const { mergeUnrouted } = await import('../lib/index.js').then((m) => m.__test)
+  const mk = (tag, n, base) => Array.from({ length: n }, (_, i) => ({
+    at: new Date(Date.parse(base) + i * 1000).toISOString(),
+    subject: tag + i, reason: 'unrouted', seenCount: 1,
+  }))
+  // 盘上：50 条「较新」；调用方快照：50 条「更旧」
+  const disk = mk('NEW', 50, '2026-01-01T05:00:00Z')
+  const stale = mk('OLD', 50, '2026-01-01T00:00:00Z')
+  const merged = mergeUnrouted(disk, stale)
+  assert.equal(merged.length, 50, '不能超过上限')
+  const newKept = merged.filter((r) => r.subject.startsWith('NEW')).length
+  const oldKept = merged.filter((r) => r.subject.startsWith('OLD')).length
+  assert.equal(newKept, 50, '盘上较新的 50 条必须全部保留，实际留下 ' + newKept)
+  assert.equal(oldKept, 0, '过期快照不该挤掉更新的，实际留下 ' + oldKept)
+  // 反过来也要对：盘上旧、快照新 —— 该留快照的（它才是更新的）
+  const merged2 = mergeUnrouted(stale, disk)
+  assert.equal(merged2.filter((r) => r.subject.startsWith('NEW')).length, 50, '方向无关：永远留最新的')
 })

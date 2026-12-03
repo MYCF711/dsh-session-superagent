@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.65'
+    const CLIENT_VERSION = '2.0.66'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -4824,7 +4824,19 @@ window.__ModuleLoader__.load({
       // 以前无论有没有内容，三栏都占一整块，里面写着「没有需要你处理的」——
       // 那是**用一整块版面告诉人「没事」**，本身就是注意力成本。
       // 现在：三栏全空 → 整块不渲染。信息没少（本来也是"没有"），像素少了。
-      const hubHasContent = problems.length > 0 || hubRules.length > 0 || hubSources.length > 0
+      // 判据只看「**有没有事要人处理**」，不看「有没有配置」。
+      //
+      // 2.0.61 我写成 problems || hubRules || hubSources —— 但 hubSources 只要有守就非空，
+      // 于是「全健康不占用版面」实际只在**一条守都没有**时成立（那时用户看的是引导卡，
+      // 根本不需要这一块）。健康用户首屏一直看到一块版面和一句「没有需要你处理的」。
+      // 双盲 B 组当场指出这与我宣称的修法不符 —— 声明与行为必须一致。
+      //
+      // 分派规则与信息源属于「**配置**」，不是「需要处理」，不占版面 ——
+      // 那份信息在「总览」的按仓库列表和守列表里已经有了，不丢。
+      //
+      // unrouted.count > 0 要算进来：未路由事件就是「有人发了话、但没有任何规则
+      // 认领它」——那正是最需要人来看的东西，不是健康状态。
+      const hubHasContent = problems.length > 0 || unrouted.count > 0
       const hubColumns = hubHasContent
         ? h('div', { className: 'dt-hub3' },
           hubColumn('需要我处理', hubTodoList),
