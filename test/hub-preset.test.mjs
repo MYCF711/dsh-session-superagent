@@ -1,24 +1,47 @@
-// Hub 预设（`assets/hub-preset-snippet.yml`）的契约测试。
+// Hub 预设（`cordis.patch.yml` 里的 `preset-hub` 行）的契约测试。
 //
 // 这个预设是「中控 Hub」的产品形态：**只做分派，不做执行**。
-// 它此前完全没有测试覆盖 —— 一个写错的插件名、或者误把 `dsh-tool-fs` 加进去，
-// 都不会有任何东西报错，直到用户装上之后才发现「Hub 竟然能改文件」。
 //
-// 这里把三条钉死：
-//   1. 插件名必须都在**已知有效**的名单里（标准预设里出现过的 = 宿主确实提供）；
-//   2. **不能**有执行类工具（bash / fs / pwsh / fs-search）—— 那是 Hub 的全部意义；
-//   3. 必须有分派所需的工具与 persona 措辞（否则它不知道该干什么）。
+// 它原来放在 `assets/hub-preset-snippet.yml` 里，要用户自己在 `$DSH_HOME/cordis.patch.yml`
+// 粘一段、或跑 `scripts/install-hub-preset.ps1`（2026-12-03 撤掉）。那是**把这个插件没做完的
+// 事推给用户**：装插件的人应该直接看到「中控 Hub」模式，而不是先读一份 patch 教程。
+// 现在它由本包的 bundle patch 直接声明 —— 装插件 = 有预设。
+//
+// 这里把几条钉死（每一条都对应一个真实会静默出错的地方）：
+//   1. 声明必须留在 `cordis.patch.yml` 里，且是 `insert` 行（不是让用户手工加的顶层行）；
+//   2. 插件名必须都在**已知有效**的名单里（标准预设里出现过的 = 宿主确实提供）；
+//   3. **不能**有执行类工具（bash / fs / pwsh / fs-search）—— 那是 Hub 的全部意义；
+//   4. `agent-instructions` 必须带 `maxBytes` —— 漏了不是「用默认值」，而是整行 `broken`
+//      （实测：`$.maxBytes missing required value`，Hub 直接无法开会话）；
+//   5. 非浏览器 profile 里必须能自动关掉这一行（否则启动审计挂一条「等待服务」的行）；
+//   6. `order` 不能撞官方四个模式（standard 1 / ptc 2 / minimal 3 / cordis 4）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const SNIPPET = readFileSync(join(ROOT, 'assets', 'hub-preset-snippet.yml'), 'utf8')
+const PATCH = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
 
-/** 从 YAML 片段里取出所有 `name: '...'`（只取插件名，不含 config.id 之类）。 */
-const pluginNames = [...SNIPPET.matchAll(/^\s+name: '([^']+)'/gm)].map((m) => m[1])
+/** 从 `preset-hub` 那一行往下取到下一个同级 `- id:`（或文件尾），得到预设块。 */
+function hubBlock() {
+  const lines = PATCH.split(String.fromCharCode(10))
+  const start = lines.findIndex((line) => /^\s+- id: preset-hub$/.test(line))
+  assert.notEqual(start, -1, 'cordis.patch.yml 里找不到 `- id: preset-hub` 行 —— 预设没了，装插件不会出现「中控 Hub」模式')
+  let end = lines.length
+  const indent = lines[start].search(/\S/)
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (!lines[i].trim()) continue
+    const at = lines[i].search(/\S/)
+    if (at <= indent && /^-\s/.test(lines[i].trim())) { end = i; break }
+  }
+  return lines.slice(start, end).join(String.fromCharCode(10))
+}
+
+const HUB = hubBlock()
+/** 预设块里的插件名（`name: '...'`）。 */
+const pluginNames = [...HUB.matchAll(/^\s+name: '([^']+)'/gm)].map((m) => m[1])
 
 /** 取自本机已知可用的标准预设；同一份名单也用于校验「名字是否有效」。 */
 const KNOWN_VALID = new Set([
@@ -38,7 +61,12 @@ const KNOWN_VALID = new Set([
   '@deepseek-ai/dsh-tool-present',
   '@deepseek-ai/dsh-tool-todo',
   '@deepseek-ai/dsh-tool-web',
+  '@deepseek-ai/dsh-compaction-basic',
+  '@deepseek-ai/dsh-command-compact',
+  '@deepseek-ai/dsh-compaction-tool-result-pruner',
 ])
+/** cordis 内建的 Composition 行（不是包名）。 */
+const BUILTIN_ROWS = new Set(['cordis:group'])
 
 /** 执行类工具：Hub 一旦装上这些，就违背了「只做分派」。 */
 const EXEC_TOOLS = [
@@ -48,10 +76,24 @@ const EXEC_TOOLS = [
   '@deepseek-ai/dsh-tool-fs-search',
 ]
 
+test('Hub 预设：由本包的 bundle patch 声明，不再要用户手工导入', () => {
+  // 声明必须在 `- insert:` 之下（bundle 层插入），不能是顶层 `- id:` 补丁行 ——
+  // 后者只能改**已存在**的行，宿主会给一句 `patch: entry "preset-hub" not found` 然后什么都不做。
+  const insertAt = PATCH.indexOf('- insert:')
+  assert.ok(insertAt >= 0, 'cordis.patch.yml 里没有 insert 段')
+  const hubAt = PATCH.indexOf('- id: preset-hub')
+  assert.ok(hubAt > insertAt, 'preset-hub 必须在 insert 段里（顶层行改不到不存在的行，会静默失效）')
+  // 保留的兜底路径必须真的没了：留着就是两套声明、两处会漂
+  for (const gone of ['assets/hub-preset-snippet.yml', 'scripts/install-hub-preset.ps1']) {
+    assert.equal(existsSync(join(ROOT, gone)), false, gone + ' 不该再存在 —— 预设已由 bundle patch 声明，留着就是让用户做插件该做的事')
+  }
+})
+
 test('Hub 预设：引用的插件名都在已知有效名单里（写错名字会静默失效）', () => {
-  assert.ok(pluginNames.length >= 5, '解析到的插件名太少，YAML 结构可能变了：' + pluginNames.length)
+  assert.ok(pluginNames.length >= 8, '解析到的插件名太少，结构可能变了：' + pluginNames.length)
   for (const name of pluginNames) {
-    assert.ok(KNOWN_VALID.has(name), '预设置引用了未知插件：' + name + '（宿主上没有这个包，装上会静默失效）')
+    if (BUILTIN_ROWS.has(name)) continue
+    assert.ok(KNOWN_VALID.has(name), '预设引用了未知插件：' + name + '（宿主上没有这个包，装上会静默失效）')
   }
 })
 
@@ -62,77 +104,62 @@ test('Hub 预设：绝不能包含执行类工具（bash / pwsh / fs / fs-search
 })
 
 test('Hub 预设：必须有 persona 与分派所需的能力', () => {
-  // 官方预设外壳
-  assert.ok(pluginNames.includes('@deepseek-ai/dsh-agent-preset'), '要有 preset 外壳，否则装不进预设列表')
   assert.ok(pluginNames.includes('@deepseek-ai/dsh-persona'), '要有 persona，否则 Hub 不知道自己只做分派')
-  // 至少能派单/问人：没有这两个，Hub 连「交给谁」都问不出来
-  assert.ok(
-    pluginNames.includes('@deepseek-ai/dsh-tool-ask-user') || pluginNames.includes('@deepseek-ai/dsh-tool-schedule'),
-    '至少要有 ask-user 或 schedule 之一，否则无法把事件派给目标会话',
-  )
+  assert.ok(pluginNames.includes('@deepseek-ai/dsh-tool-ask-user'), 'Hub 判断不了时要能问人')
+  assert.ok(pluginNames.includes('@deepseek-ai/dsh-tool-schedule'), 'Hub 要能按时间窗收事件')
+  assert.ok(pluginNames.includes('@deepseek-ai/dsh-skill-filesystem'), 'Hub 需要能看来源清单/技能')
+})
+
+test('Hub 预设：agent-instructions 必须带 maxBytes（漏了整行 broken）', () => {
+  // 实测（2026-12-03，宿主 0.2.2-rc.2 真启动）：漏 maxBytes 时
+  //   agent-instructions (@deepseek-ai/dsh-agent-instructions): invalid config:
+  //     - $.maxBytes missing required value (at maxBytes)
+  // 结果不是「用默认值」，而是整条预设 `broken`，Hub 会话根本开不起来。
+  const at = HUB.indexOf('- id: agent-instructions')
+  assert.notEqual(at, -1, '预设里没有 agent-instructions')
+  const after = HUB.slice(at, at + 400)
+  assert.match(after, /maxBytes:\s*\d{4,}/, 'agent-instructions 必须显式给 maxBytes（这是必填项，不是默认值）')
+})
+
+test('Hub 预设：长会话要能压缩（compaction 组）', () => {
+  // Hub 是常驻会话：没有压缩，第一次撞上下文墙就废了。
+  assert.ok(pluginNames.includes('@deepseek-ai/dsh-compaction-basic'), '要有 compaction-basic')
+  assert.match(HUB, /isolate:\s*\n\s+compaction:\s*true/, 'compaction 组必须 isolate，否则会与主 realm 冲突')
 })
 
 test('Hub 预设：persona 必须写明「只分派、不执行」和「不许硬挑」', () => {
   // 这两句是防「派错会话」的唯一防线：派错会让 A 的事件落到 B，而 A 侧水位已推进 = 永久丢单。
-  // persona 文本被人顺手改掉时，这条会红。
-  const persona = (SNIPPET.match(/suffix: \|([\s\S]*?)(?=\n\s{6}- id:|\n?$)/) || [])[1] || ''
-  assert.ok(persona.length > 20, 'persona suffix 不该是空的')
+  const persona = (HUB.match(/suffix: \|([\s\S]*?)(?=\n\s{12}- id:|\n?$)/) || [])[1] || ''
+  assert.ok(persona.length > 200, 'persona suffix 不该是空的（当前 ' + persona.length + ' 字符）')
   assert.match(persona, /只做分派|不做执行/, 'persona 要写明只做分派不做执行')
   assert.match(persona, /hub_route/, 'persona 要明确告诉它用 hub_route 逐条判定')
-  assert.match(persona, /unrouted|不许硬挑|不许.*挑/, 'persona 要禁止「没命中就硬挑一个」')
+  assert.match(persona, /unrouted|不许硬挑/, 'persona 要禁止「没命中就硬挑一个」')
+  assert.match(persona, /labels/, 'persona 要提醒 subject 带 labels —— 不带的话按标签路由永远命不中')
 })
 
-test('Hub 预设：顶层结构与官方 preset 同构（id / name / config.id / plugins）', () => {
-  assert.match(SNIPPET, /^- id: preset-hub$/m, '顶层必须是 `- id: preset-hub`')
-  assert.match(SNIPPET, /^\s+name: '@deepseek-ai\/dsh-agent-preset'$/m)
-  assert.match(SNIPPET, /^\s+id: hub$/m, 'config.id 必须是 hub（预设列表按它对上）')
-  assert.match(SNIPPET, /^\s+plugins:$/m)
-  // 顶层不能有缩进错误的游离行
-  const strayTop = SNIPPET.split('\n').filter((l) => l.trim() && !/^\s/.test(l) && !l.startsWith('-'))
-  assert.deepEqual(strayTop, [], '有缩进错误的顶层行：' + JSON.stringify(strayTop))
+test('Hub 预设：结构与官方 preset 同构（id / name / config.id / plugins）', () => {
+  assert.match(HUB, /^\s+- id: preset-hub$/m, '行 id 必须是 preset-hub')
+  assert.match(HUB, /^\s+name: '@deepseek-ai\/dsh-agent-preset'$/m, 'name 必须是 agent-preset 包')
+  assert.match(HUB, /^\s+id: hub$/m, 'config.id 必须是 hub（预设列表按它对上）')
+  assert.match(HUB, /^\s+name: 中控 Hub$/m, '要有人看得懂的名字（模式选择器里显示它）')
+  assert.match(HUB, /^\s+plugins:$/m)
 })
 
-// ── 安装脚本的静态契约 ─────────────────────────────────────────────
-// 这个脚本要改 `cordis.patch.yml`（DSH 启动配置），改错会让宿主起不来。
-// 它此前**零测试**。这里做静态审查：既有的安全措施不能被顺手删掉。
-const INSTALLER = readFileSync(join(ROOT, 'scripts', 'install-hub-preset.ps1'), 'utf8')
-
-test('安装脚本：必须有备份 + 哈希校验 + 失败回滚', () => {
-  assert.match(INSTALLER, /Copy-Item.*\$Backup/, '要先备份')
-  assert.match(INSTALLER, /Get-FileHash/, '要校验备份哈希')
-  assert.match(INSTALLER, /备份哈希不一致.*中止|backupHash -ne/, '哈希不一致必须中止')
-  // 回滚必须在 **catch 里真的执行**，不能只是 Write-Output 打印一行让人自己敲 —— 两者都含 Copy-Item，只匹配字面会假过（实测删掉 catch 里的回滚仍然 pass）
-  const rollbackExec = INSTALLER.split(String.fromCharCode(10))
-    .filter((line) => !line.trim().startsWith('Write-Output'))
-    .some((line) => new RegExp("Copy-Item -LiteralPath \\$Backup -Destination \\$Patch").test(line))
-  assert.ok(rollbackExec, 'catch 里要真的回滚（不是只打印指令）')
+test('Hub 预设：order 不与官方四个模式冲突', () => {
+  const order = Number((HUB.match(/^\s+order:\s*(\d+)$/m) || [])[1])
+  assert.ok(Number.isFinite(order), '预设要有数字 order')
+  assert.ok(![1, 2, 3, 4].includes(order), 'order 撞了官方模式（standard 1 / ptc 2 / minimal 3 / cordis 4）：' + order)
+  assert.ok(order >= 5, 'order 应排在官方四个之后：' + order)
 })
 
-test('安装脚本：必须幂等（已存在 preset-hub 就不再插）', () => {
-  assert.match(INSTALLER, /已存在 \$Marker，无需重复安装|无需重复安装/, '要有幂等分支')
-  assert.match(INSTALLER, /exit 0/, '幂等时应正常退出')
-})
-
-test('安装脚本：写入不能带 BOM（BOM 会让 YAML 第一行非法）', () => {
-  // PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM —— 脚本注释里点名过这个坑
-  assert.match(INSTALLER, /UTF8Encoding\(\$false\)/, '必须用不带 BOM 的 UTF8Encoding')
-  // 只看**非注释行**：脚本第 47 行是在注释里点名这个坑，不该被判为违规
-  // 只看**非注释行**：脚本第 47 行是在注释里点名这个坑，不该被判为违规
-  const execLines = INSTALLER.split(String.fromCharCode(10))
-    .filter((line) => !new RegExp("^\\s*#").test(line))
-    .join(String.fromCharCode(10))
-  assert.ok(!new RegExp("Set-Content[^\\n]*-Encoding\\s+UTF8\\b").test(execLines),
-    '不能用会写 BOM 的 Set-Content -Encoding UTF8')
-  assert.match(INSTALLER, /TrimStart\(\[char\]0xFEFF\)/, '片段要剥掉可能存在的 BOM')
-})
-
-test('安装脚本：拼接前把片段末尾规范成一个换行（否则多出空行）', () => {
-  assert.match(INSTALLER, /TrimEnd\(\)\s*\+\s*\[Environment\]::NewLine/, '拼接前要 TrimEnd 再补一个换行')
-})
-
-test('安装脚本：不重启、不写 profile，只动 patch', () => {
-  assert.ok(!/Stop-Process|taskkill|Restart-/i.test(INSTALLER), '安装脚本不许停/重启宿主（铁律 1）')
-  assert.ok(!/profiles?[\/]/i.test(INSTALLER), '不该碰 profile 目录')
+test('Hub 预设：非浏览器 profile 里能自动关掉（否则启动审计多一条悬空行）', () => {
+  // agent-preset 的声明需要 `agentPresets` 服务，它由 `@deepseek-ai/dsh-web-app` 提供。
+  // headless/CLI profile 没有这个 bundle：不关掉的话这一行会以「等待服务」永久挂着。
+  assert.match(
+    HUB,
+    /disabled:\s*!!js[\s\S]{0,200}startedBundles[\s\S]{0,120}dsh-web-app/,
+    'preset-hub 行必须有基于 startedBundles 的 disabled 表达式（无 web-app 的 profile 里自动跳过）',
+  )
 })
 
 // ── 重启脚本的静态契约 ─────────────────────────────────────────────
@@ -146,7 +173,6 @@ test('重启脚本：必须有 -WhatIf 只校验模式，且校验分支提前�
   assert.ok(whatIfAt > 0, '要有 -WhatIf 分支')
   const after = RESTART.slice(whatIfAt, whatIfAt + 400)
   assert.match(after, /exit 0/, '-WhatIf 必须在停进程之前退出')
-  // 停进程只能在 WhatIf 之后
   const stopAt = RESTART.indexOf('Stop-Process')
   assert.ok(stopAt > whatIfAt, 'Stop-Process 不能出现在 -WhatIf 分支之前')
 })
@@ -165,7 +191,6 @@ test('重启脚本：备份状态 + 哈希校验 + 给回滚', () => {
 })
 
 test('重启脚本：不碰 cordis.patch.yml、不改 profile', () => {
-  // 只看**非注释行**：脚本注释里写着「不改 cordis.patch.yml」，那是在说明边界，不算违规
   const exec = RESTART.split(String.fromCharCode(10)).filter((l) => !/^\s*#/.test(l)).join(String.fromCharCode(10))
   assert.ok(!/cordis[.]patch[.]yml/.test(exec), '重启脚本不该动 patch（那是安装脚本的事）')
   assert.ok(!/pnpm\s+add|npm\s+install/.test(exec), '不该顺手改依赖')

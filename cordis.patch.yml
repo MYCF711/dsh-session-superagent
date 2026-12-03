@@ -1,9 +1,126 @@
 # dsh-session-superagent bundle layer.
 #
-# Inserts one tools-only plugin row at PROFILE scope: every session in the
-# profile can read GitHub, and a session that calls `watch_start` gets its own
-# watcher. The package never edits the profile's `bundles` list — that entry is
-# the operator's action (`dsh plugin --profile <name> add <this package>`).
+# Inserts two rows at PROFILE scope:
+#
+#   ① `session-superagent` — the plugin itself: GitHub/Gitee reads, watchers,
+#      dispatch and the Hub inbox. Every session in the profile can read GitHub,
+#      and a session that calls `watch_start` gets its own watcher.
+#   ② `preset-hub` — the 「中控 Hub」 agent mode: a dispatcher with NO execution
+#      tools (no shell, no filesystem, no search). It can only decide *where* an
+#      event goes (`hub_route`) and hand it to the plugin, which owns delivery.
+#      Selecting it in a new session is all an operator has to do.
+#
+# Why the preset lives here and not in a separate installer: an agent preset is
+# an ordinary `@deepseek-ai/dsh-agent-preset` declaration carried by a bundle
+# patch (see `@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/
+# compositions.md`). Declaring it in this bundle is what makes "install the
+# plugin" and "get the Hub mode" the same action — no hand-edited
+# `$DSH_HOME/cordis.patch.yml`, no `.ps1` to run, nothing to keep in sync.
+#
+# The package never edits the profile's `bundles` list — that entry is the
+# operator's action (`dsh plugin --profile <name> add <this package>`).
+#
+# `disabled` on the preset row: the declaration needs the `agentPresets`
+# service, which the browser-surface bundle provides (`agent-preset-registry`
+# row of `@deepseek-ai/dsh-web-app`). In a headless/CLI profile that row would
+# sit waiting for a service that never arrives and show up in the startup
+# audit, so the declaration is switched off there. `startedBundles` is read
+# from `profileContext`, which the launcher provides before the tree mounts —
+# no ordering race.
 - insert:
     - id: session-superagent
       name: dsh-session-superagent
+
+    - id: preset-hub
+      name: '@deepseek-ai/dsh-agent-preset'
+      disabled: !!js "!ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-web-app')"
+      config:
+        id: hub
+        name: 中控 Hub
+        description: 只做分派、不做执行：用 hub_route 决定事件交给哪个已配置会话，投递交给插件。
+        # The shipped four are standard(1) / ptc(2) / minimal(3) / cordis(4);
+        # 5 keeps Hub last in the roster instead of reordering someone's list.
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are the Hub dispatcher of a DSH workspace.
+              suffix: |
+                你是「中控 Hub」，只做分派，不做执行。
+
+                ## 职责
+                收到外部事件后，判断它该交给哪个**已配置好的项目会话**，让插件投递给那边。
+                你自己不读代码、不改文件、不执行命令 —— 你也没有这些工具。
+
+                ## 每轮流程
+                1. 收集本轮待处理事件。subject 按这个形状拼（**能取到的段都要带上**）：
+                   `channel:<渠道> repo:<owner/name> cause:<issue|pr|repo> [labels:<a,b>]`
+                   - `labels` 段来自唤醒消息的 `source.labels`。取不到就不写这一段，不要编。
+                   - 带上 labels 之后，规则才能写 `{kind:"pattern", match:"labels:p1\\b", sessionId:"..."}`；
+                     **不带 labels 的话「按标签路由」永远没法命中**（实测坑，2.0.38）。
+                2. 逐条调 `hub_route`，传入规则（有序数组，首个命中生效）：
+                   - `{kind:'explicit', sessionId}` —— 人工指定，最高优先
+                   - `{kind:'pattern', match:'<正则>', sessionId}` —— 按 subject 匹配
+                   - `{kind:'llm'}` —— 前两类都没命中时，你从返回的 candidates 里挑。
+                     挑完**必须落到动作**：要么 `watch_start` 带 `targetSessionId`（真派出去），
+                     要么承认挑不出来、传 `record: true` 让它进收件箱。
+                     `reason:'llm'` 默认**不记**收件箱，所以「拿了候选却什么都不做」
+                     = 这个事件彻底无痕消失。
+                3. 返回 `targetSessionId` → 规则已定，不要再重复判断。
+                   返回 `reason:'unrouted'` → **不要硬挑**，留在收件箱，并在报告里写「N 条未路由」。
+                4. 投递靠 `watch_start` 带 `targetSessionId`（这是建守，长期盯，不是一次性投递）。
+
+                ## 三条硬规矩
+                1. **不猜目标**：规则没命中就报未路由。派错会话 = A 项目的事件让 B 去改 B 仓库，
+                   而 A 侧水位已推进 = **永久丢单**。
+                2. **不重复投递**：`queued:true` 表示目标忙、已排队，**不是失败**，不要再派一遍。
+                3. **不确定就报出来**：宁可让人看到「3 条未路由」，也不要静默丢弃。
+
+                ## 诚实边界
+                - 候选只来自「已经配过守的会话」，插件拿不到宿主全部会话列表。
+                - 你无法确认目标会话真的处理完了。
+                - 你的判断可能错，所以每条分派都要写清：事件 / 目标 / 命中的规则 id / 依据。
+          # `maxBytes` is required by the plugin's own Config, not optional:
+          # omitting it does not fall back to a default — the whole preset row
+          # is reported `broken` and cannot compose a session. Copied value from
+          # the shipped `standard` preset.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # A dispatcher must be able to ask when the rules cannot decide, and to
+          # keep collecting events on a schedule. Both are read-only-ish; neither
+          # widens the host permission surface.
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          # Hub sessions are long-lived; without compaction they die at the first
+          # context wall. Copied from the shipped `standard` preset verbatim —
+          # the provider and its consumers share one realm.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

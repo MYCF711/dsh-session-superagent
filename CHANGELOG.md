@@ -2,6 +2,53 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.53] - 2026-12-03
+
+### Changed
+
+- **「中控 Hub」预设改为插件自带 —— 装插件就有，不再让用户自己导入。**
+
+  之前它是一份配置片段（`assets/hub-preset-snippet.yml`）加一个安装脚本
+  （`scripts/install-hub-preset.ps1`）：用户得先读一份 patch 教程，往
+  `$DSH_HOME/cordis.patch.yml` 粘一段 YAML 再重启。**这是把插件该做的事推给用户**，
+  而且两处声明会各自漂移。
+
+  现在 `cordis.patch.yml` 自己声明 `preset-hub`（bundle patch 就是 agent preset 的官方载体，
+  与官方四个模式同一机制），装完插件重启，模式选择器里直接出现「中控 Hub」。
+  片段文件与安装脚本一并删除。
+
+### 三个真跑出来的坑（都已写进契约测试）
+
+- **`agent-instructions` 的 `maxBytes` 是必填项**，漏了不是「用默认值」而是整行 `broken`
+  （`$.maxBytes missing required value`），Hub 会话直接开不起来。第一版就漏了它，
+  是在隔离 `DSH_HOME` 真启动读名册时才发现的 —— 静态读 YAML 看不出来。
+- **必须放在 `- insert:` 下**。顶层 `- id: preset-hub` 是「改一个已存在的行」，
+  宿主只打印 `patch: entry "preset-hub" not found` 然后什么都不做，**静默失效**。
+- **`disabled` 守卫不能删**。声明需要 `agentPresets` 服务，它由 `@deepseek-ai/dsh-web-app` 提供；
+  headless / CLI profile 没有这个 bundle，不关掉就会以「等待服务」永久挂在启动审计里。
+
+### 验证
+
+- 隔离 `DSH_HOME` 真启动两组 profile：浏览器型（base + web-app + 本插件）名册里出现
+  `{id: "hub", name: "中控 Hub", order: 5}` 且 `broken` 为空，官方四个模式与默认 `standard` 不受影响；
+  `compositionInventory()` 里 hub 的 11 行全部 `fiberState: 2`（激活），无 pending / failed。
+  base-only（无 web-app）profile 里该行 `disabled: true`，审计无悬空行。
+- 真建 hub 会话后读**模型可见**工具集：22 个（`standard` 是 45 个），
+  `bash` / `pwsh` / `read` / `write` / `edit` / `web_fetch` / `subagent` / `workflow`
+  **逐个核对零命中**；`hub_route` / `hub_inbox` / `watch_*` 全在。
+- `test/hub-preset.test.mjs` 重写为对着 `cordis.patch.yml` 断言，15 条全绿；
+  五条注入验证（去掉 `maxBytes`、加回 `bash`、删 `disabled`、`order` 撞 `ptc`、
+  把 insert 拆成顶层行）逐条变红，还原后全绿。
+- 全量 `node --test`：**1640 / 1640**。
+- **未验证**：本机 GUI 的模式选择器里看到「中控 Hub」（需重启宿主，按铁律由用户执行）；
+  Hub 会话真跑一轮分派（需模型 + 真事件）。
+
+### 升级注意
+
+如果 `$DSH_HOME/cordis.patch.yml` 里还留着以前手工粘的 `- id: preset-hub` 块，
+**它会覆盖本包这份声明**（home 层在 profile 层之后应用），并因缺 `maxBytes` 变成 broken。
+删掉那段即可。
+
 ## [2.0.52] - 2026-12-03
 
 ### Added
