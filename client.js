@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.58'
+    const CLIENT_VERSION = '2.0.59'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -3870,6 +3870,25 @@ window.__ModuleLoader__.load({
       const [search, setSearch] = useState('')
       // 面板弹层共用既有状态槽：术语/规则使用 boolean/string，dirty 编辑确认使用对象。
       const [glossary, setGlossary] = useState(false)
+      // 术语表数据抽成函数：弹层和「设置 → 术语表」共用一份，避免两处各写一遍再漂移。
+      const glossaryRows = () => [
+        [BRAND, '一条「盯办」绑定：某个仓库 → 某个会话'],
+        ['盯', '轮询 issue/PR、按水位去重、冷却期吸收自己的操作'],
+        ['办', '唤醒会话后按仓库 AGENTS.md 主动处理，完成后 watch_ack 打标签'],
+        ['唤醒', '只在会话空闲（idle）时注入一条【' + BRAND + '】消息'],
+        ['过滤', '标签白名单/黑名单、只看已指派、跳过机器人/草稿/已关闭'],
+        ['时段', 'activeHours，比如 09:00-12:00,14:00-23:00；多段任一命中，时段外只攒不唤醒'],
+        ['隔离', 'isolated：每次唤醒开一次性 git worktree，改副本不碰主工作区'],
+        ['ack', '处理完给条目打「' + (ACK_DEFAULTS && ACK_DEFAULTS.github ? ACK_DEFAULTS.github : '主理鱼:已处理') + '」标签，轮询直接跳过'],
+        ['goal', '会话目标（ctx.goals），和 /goal 命令同一份状态'],
+        ['凭证', 'token 存在服务端 secrets.json，面板只显示是否已配置'],
+        ['上限', '两种：单条守每小时最多 6 次、整条会话 12 次（面板里可调）；和 GitHub 的限流不是一回事'],
+        ['没有动作', '叫醒后会话没有调用 watch_ack（既没改也没回），连续 2 次就会在「需要关注」里提示'],
+        ['临时副本', '隔离执行开的一次性 git worktree：只在这里改，用完回收，不碰主工作区'],
+        ['盯办', '把「某个仓库」和「某个会话」绑在一起：仓库有动静就叫醒会话'],
+        ['轮询', '每隔一段时间问一次 GitHub「有没有新变化」（问不到会退避重试，不用管）'],
+        ['限流', '单位时间内唤醒次数撞到上限：会话每小时 12 次、单条守每小时 6 次。撞上不会丢消息，条目会攒到下一轮'],
+      ]
       // 版本检查结果（只读）：面板里直接告诉客户「有没有新版本、该跑什么命令」
       const [update, setUpdate] = useState(null)
       const [checking, setChecking] = useState(false)
@@ -4734,6 +4753,34 @@ window.__ModuleLoader__.load({
       // `session-bdb66fbf-aefb-49e1-bfbc-d7244948d903`，截断后是 `session-bdb66fbf-aef`，
       // 用户既认不出这是哪个会话，也不知道该拿它做什么。
       // 改成展示**用户认识的东西**：这个会话在替哪些仓库盯着。仓库名 `owner/repo` 一眼可辨。
+      // 第一栏：从「按会话聚合」改成「**有什么需要我决定**」（2.0.59）。
+      // 理由：会话栏列的是 sessionId（UUID），用户认不出也不关心；
+      // 「要不要我处理」才是使用者视角，按会话/来源分组是运维视角。
+      // 注意：这里**只列种类和计数，不复述每一条** —— 条目本身下面还有专门的一块，
+      // 复述会让同一条问题在页面上出现两次（T34 那条规则管的就是这个）。
+      const hubTodoKinds = (() => {
+        const kinds = new Map()
+        for (const p of new Map(problems.map((x) => [x.key, x])).values()) {
+          const k = String(p.kind || 'other')
+          kinds.set(k, (kinds.get(k) || 0) + 1)
+        }
+        const LABEL = {
+          structure: '仓库结构问题（收不到条目）',
+          readonly: '只读仓库（回写会 403）',
+          silent: '叫醒了没回音',
+          error: '轮询失败',
+          other: '其他',
+        }
+        return [...kinds.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, n]) => ({ key: k, label: LABEL[k] || k, n }))
+      })()
+      const hubTodoList = hubTodoKinds.length > 0
+        ? h('ul', { className: 'dt-hub3-list' },
+          hubTodoKinds.map((row) => h('li', { key: row.key, className: 'dt-hub3-row' },
+            h('span', { className: 'dt-hub3-name' }, row.label),
+            h('span', { className: 'dt-hub3-num' }, String(row.n)))))
+        : h('p', { className: 'dt-hub3-empty' }, '没有需要你处理的')
       const hubColumn = (title, body) => h('section', { className: 'dt-hub3-col' },
         h('h4', { className: 'dt-hub3-title' }, title), body)
       const hubSessionList = hubSessions.length > 0
@@ -4759,7 +4806,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dt-hub3-name', title: [...row.repos.keys()].join(', ') },
             [...row.repos.keys()].join(' · ')))))
       const hubColumns = h('div', { className: 'dt-hub3' },
-        hubColumn('会话', hubSessionList),
+        hubColumn('需要我处理', hubTodoList),
         hubColumn('Hub · 分派', h('div', null, hubRuleList, hubRuleMeta)),
         hubColumn('信息源', hubSourceList))
 
@@ -4782,11 +4829,10 @@ window.__ModuleLoader__.load({
             key: 'err', value: broken, unit: '异常',
             active: stateFilter === 'error', onClick: () => setStateFilter(stateFilter === 'error' ? null : 'error'),
           }),
-          // 叫醒之后有动作的比例（有 ack 的条数 / 叫醒过的条数）。
-          // 低于 0.7 就是「叫醒的是噪音」—— 这时候该做的是调过滤/优先级，不是叫醒更多。
-          qualityTotals.woken > 0 ? h(Stat, {
-            key: 'acted', value: qualityTotals.acked + ' / ' + qualityTotals.woken, unit: '有动作（ack）',
-          }) : null,
+          // 「有动作（ack）」与「时段外」从首屏移到「判定」页（2.0.59）。
+          // 理由：用户要第一眼看的是「在盯多少 / 有没有异常 / 有没有要我处理的」，
+          // 这两个是调优指标（叫醒准不准、时段配置合不合适），不是日常状态。
+          // 仍然是可查的，只是不占首屏位置。
           dormant > 0 ? h(Stat, {
             key: 'dormant', value: dormant, unit: '时段外',
             active: stateFilter === 'dormant', onClick: () => setStateFilter(stateFilter === 'dormant' ? null : 'dormant'),
@@ -4879,6 +4925,16 @@ window.__ModuleLoader__.load({
       },
         // 规则说明放这里而不是主面板：主面板只留一句，避免右栏被灰字堆满。
         h(Hint, { key: 'rules' }, '叫醒后按 AGENTS.md → 修 / 回 / 待定 → 做完写回并 watch_ack；只处理列出的几条，不会扩大范围。'),
+        // 叫醒准不准：有动作（ack）的条数 / 叫醒过的条数。
+        // 这是**调优指标**，从首屏搬到这里（2.0.59）—— 首屏留给「在盯多少 / 有没有异常」。
+        // 低于 0.7 说明叫醒的多是噪音，该调过滤/优先级，而不是叫醒更多。
+        qualityTotals.woken > 0
+          ? h('div', { key: 'quality', className: 'dt-banner', role: 'status' },
+            h('p', null, '叫醒质量：' + qualityTotals.acked + ' / ' + qualityTotals.woken + ' 条叫醒后有动作（ack）。'),
+            h('p', null, qualityTotals.acked / qualityTotals.woken >= 0.7
+              ? '这个比例算健康 —— 叫醒的多数确实需要处理。'
+              : '低于 0.7 说明叫醒的有不少是噪音：该调过滤条件或优先级，而不是叫醒更多。'))
+          : null,
         (() => {
           const needle = search.trim()
           // 审核 T40 M3：以前只认纯数字 —— Gitee 的编号是 IKSQJH 这种字符串，
@@ -5287,6 +5343,10 @@ window.__ModuleLoader__.load({
           }),
           !sessionId ? h(Hint, null, '没有会话上下文，无法编辑或保存 goal；请先在会话里打开本面板。') : null,
           h('div', { className: 'dt-actions' }, h(Btn, { variant: 'primary', onClick: saveGoal, disabled: !sessionId }, '保存 goal'))),
+        // 术语表从工具栏挪到这里（2.0.59）：它是**查一次就走**的东西，
+        // 常驻工具栏只会挤掉日常操作。工具栏现在留搜索、刷新、暂停/恢复。
+        h(Section, { key: 'glossary', title: BRAND + '术语表', hint: '面板里出现的说法，按你关心的顺序排' },
+          h(KeyValues, { rows: glossaryRows() })),
       ]
 
 
@@ -5299,6 +5359,8 @@ window.__ModuleLoader__.load({
         { key: 'update', title: '版本与更新' },
         { key: 'diagnose', title: '分诊信号' },   // 与卡片标题「分诊信号与取舍」同名：导航与标题不同名会让人以为是两块东西
         { key: 'goal', title: '会话 goal' },
+        // 术语表不是配置项，但它是**查一次就走**的东西 —— 常驻工具栏会挤掉日常操作（2.0.59）。
+        { key: 'glossary', title: '术语表' },
       ]
       // 审核（客户实拍）：**React 会把 `key` 从 props 里剥掉** —— `node.props.key` 在真机上是
       // undefined，于是 find 永远落空、回退到第一个分区。表现就是：点左栏导航高亮会动，
@@ -5520,7 +5582,7 @@ window.__ModuleLoader__.load({
                   + (sessionId ? '盯办 + 主动办：仓库有动静就叫醒本会话' : '（在会话里打开本面板，才能把仓库绑到会话上）'))),
           h('div', { className: 'dt-toolbar', style: scope === 'session' ? { display: 'none' } : undefined },
             h(Input, { value: search, placeholder: '搜索仓库 / 编号 / 标题', onChange: (e) => setSearch(e.target.value), 'aria-label': '搜索' }),
-            h(Btn, { size: 'sm', variant: 'ghost', icon: h(Icon, { name: 'question' }), onClick: () => setGlossary(true) }, '术语'),
+            // 术语表入口已移到「设置 → 术语表」（2.0.59）：它不是日常操作，常驻工具栏只挤位置。
             h(Btn, { size: 'sm', icon: h(Icon, { name: 'refresh' }), onClick: () => load() }, '刷新'),
             // 停用态下这个按钮以前是个空操作：actBulk('pause') 对 !enabled 的守直接 continue，
             // 按钮却照常可点，点完什么也没发生 —— 客户会以为坏了。没有可暂停的守时置灰并说明原因
@@ -5645,22 +5707,7 @@ window.__ModuleLoader__.load({
             h(Btn, { size: 'sm', variant: 'ghost', onClick: () => setGlossary(false) }, '关闭'))) : null,
         h(PanelModal, { open: glossary === true, title: BRAND + '术语表', onClose: () => setGlossary(false) },
           h(KeyValues, { rows: [
-            [BRAND, '一条「盯办」绑定：某个仓库 → 某个会话'],
-            ['盯', '轮询 issue/PR、按水位去重、冷却期吸收自己的操作'],
-            ['办', '唤醒会话后按仓库 AGENTS.md 主动处理，完成后 watch_ack 打标签'],
-            ['唤醒', '只在会话空闲（idle）时注入一条【' + BRAND + '】消息'],
-            ['过滤', '标签白名单/黑名单、只看已指派、跳过机器人/草稿/已关闭'],
-            ['时段', 'activeHours，比如 09:00-12:00,14:00-23:00；多段任一命中，时段外只攒不唤醒'],
-            ['隔离', 'isolated：每次唤醒开一次性 git worktree，改副本不碰主工作区'],
-            ['ack', '处理完给条目打「' + (ACK_DEFAULTS && ACK_DEFAULTS.github ? ACK_DEFAULTS.github : '主理鱼:已处理') + '」标签，轮询直接跳过'],
-            ['goal', '会话目标（ctx.goals），和 /goal 命令同一份状态'],
-            ['凭证', 'token 存在服务端 secrets.json，面板只显示是否已配置'],
-            ['上限', '两种：单条守每小时最多 6 次、整条会话 12 次（面板里可调）；和 GitHub 的限流不是一回事'],
-            ['没有动作', '叫醒后会话没有调用 watch_ack（既没改也没回），连续 2 次就会在「需要关注」里提示'],
-            ['临时副本', '隔离执行开的一次性 git worktree：只在这里改，用完回收，不碰主工作区'],
-            ['盯办', '把「某个仓库」和「某个会话」绑在一起：仓库有动静就叫醒会话'],
-            ['轮询', '每隔一段时间问一次 GitHub「有没有新变化」（问不到会退避重试，不用管）'],
-            ['限流', '单位时间内唤醒次数撞到上限：会话每小时 12 次、单条守每小时 6 次。撞上不会丢消息，条目会攒到下一轮'],
+            ...glossaryRows(),
           ] })))
     }
 
