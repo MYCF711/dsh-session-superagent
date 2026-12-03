@@ -100,6 +100,14 @@
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            # Copied verbatim from the shipped `standard` preset. Without this the
+            # Hub session sees only project/user skill roots and **not** the skills
+            # that ship with `dsh-agent-preset` (`dsh-doc` among them) — the row
+            # would be present but functionally blind. Verified 2026-12-03 against
+            # `dsh-web-app/presets/standard.patch.yml`.
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: present
