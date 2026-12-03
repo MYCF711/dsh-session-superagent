@@ -6488,3 +6488,40 @@ test('Hub 会话栏显示仓库名，不显示 sessionId 截断', () => {
   assert.ok(!text.includes('session-aaaaaaaa'), '会话栏不该出现 sessionId 前缀（用户认不出）：' + text.slice(0, 300))
   assert.ok(text.includes('MYCF711/dsh-go'), '会话栏该显示它在盯的仓库名：' + text.slice(0, 300))
 })
+
+// 取经 DeepSeek 官方 superagent 原型（000-philosophy）：
+//   "A panel that shows only what needs a person. **A healthy state takes no space.**"
+//
+// 2.0.61 我声称按这条改好了，实际写成 `problems || hubRules || hubSources`，
+// 而 hubSources 只要有守就非空 —— 于是「全健康不占版面」只在**一条守都没有**时成立，
+// 那时用户看的是引导卡，压根不需要这一块。健康用户首屏一直看到一块版面和一句
+// 「没有需要你处理的」。双盲 B 组当场指出「声明与行为不一致」。
+test('Hub 三栏：全健康时不渲染（健康状态不占用版面）', () => {
+  const { registrations, render } = loadClient()
+  const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
+  const healthy = (count) => ({
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'configured', sshKeyPath: 'none' },
+      gh: { ok: true, version: 'gh version 2.40.0' },
+      unrouted: { count, recent: [] },
+      // 真·健康：刚轮询过、有水位、无错误。默认夹具的 lastPoll 是 68 小时前，
+      // 那本身就会触发「轮询停摆」告警 —— 用它测不出「健康」。
+      watchers: [watcher('a/b', {
+        id: 'a/b#s1', sessionId: 's1',
+        lastPoll: new Date().toISOString(),
+        cursor: '2026-11-01T00:00:00.000Z',
+      })],
+    },
+  })
+  const hasHub = (snap) => walk(render(desk, deskQueue(snap, null, {}, 'overview')))
+    .map((n) => (n.props && n.props.className) || '').join(' ').includes('dt-hub3')
+
+  // 有守、无问题、无未路由 —— 健康，整块不该出现。
+  // 这一条正是 2.0.61 没做到的：只有一个守就够了，不需要「零守」才隐藏。
+  assert.equal(hasHub(healthy(0)), false, '全健康时三栏必须整块不渲染（有 1 条守也一样）')
+
+  // 未路由不算健康：那是「有人发了话、但没有任何规则认领」，最需要人看。
+  assert.equal(hasHub(healthy(2)), true, '有未路由事件时必须出现（它不是健康状态）')
+})
