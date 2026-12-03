@@ -2,6 +2,34 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.54] - 2026-12-03
+
+### Fixed
+
+- **`node --test` 会把 `test/` 下每个 `.mjs` 都当用例裸跑一遍，而收件箱并发 worker 裸跑会往
+  真机状态里写 10 条幽灵事件。**
+
+  Node 的测试发现默认识别 `test/**/*.{js,mjs,cjs}`，所以 `test/fixtures/inbox-worker.mjs`
+  每次全量测试都被**无参数**执行一次：它直接读 `process.argv[2..4]`，于是 tag 变成字符串
+  `'undefined'`、count 落到默认 10 —— 往**真实**状态文件
+  `~/.dsh/state/session-superagent/watchers.json` 写了 `pundefined-0`…`pundefined-9`
+  十条幽灵未路由事件，`seenCount` 一路涨到 45。本机实测状态文件从 0 条变 11 条。
+
+  **而全量测试照常 1640/1640 全绿，没有任何东西报警**：污染发生在用例之外，
+  用户看到的是面板上凭空多出 10 条「没人管的事件」。
+
+  修法：
+
+  - worker 没有 `argv[2]` / `argv[3]` 时立即 `exit 0`，连 `lib` 都不 import；
+  - 补 `assertTempStateDir` 守卫 —— 将来即使有人手工带参数跑它，也不许写真实状态；
+  - 新增 `test/fixture-side-effects.test.mjs`：**黑盒**地把 `test/` 下每个非 `*.test.mjs`
+    的 helper 都在隔离状态目录里裸跑一遍，看它写不写盘；**白盒**再钉住 worker 的参数守卫。
+    黑盒那条是这次真正缺的东西 —— 它不依赖「读代码猜有没有副作用」。
+
+  验证：注入（删掉 worker 的参数守卫）→ 新用例点名报出「写了 `watchers.json`…
+  （幽灵事件：`pundefined-0,pundefined-1`…）」，还原后 2/2 绿。全量 **1642/1642**。
+  本机被污染的 11 条已清掉（同时确认真守 14 条一条没动）。
+
 ## [2.0.53] - 2026-12-03
 
 ### Changed
