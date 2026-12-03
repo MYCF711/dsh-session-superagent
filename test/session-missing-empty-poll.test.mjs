@@ -101,3 +101,41 @@ test('目标会话还在 + 本轮没有新条目 → 不能被误标成 session-
   assert.equal(onDisk.sessionMissingSince, null,
     '会话回来了要把「从什么时候开始丢」清掉，否则下次会误报成丢了很久')
 })
+// ── 会话归档 → 守自动停用（用户 2026-12-04 指令）──────────────────
+// 原话：「会话已经被归档，证明是 user 主动操作归档了，主理鱼自然应该同步停掉」。
+// 原先只报错并提示用户手动 watch_stop —— 那是把插件该做的事推给人。
+test('会话消失够久 → 自动停用这条守，而不是只报错等用户清理', async () => {
+  const { autoStopMissingSession } = await import('../lib/watch.js')
+  const entry = makeEntry('o/r#auto-stop', {
+    // 远超宽限期（本机实测有一条已丢 2801 分钟还在空转）
+    sessionMissingSince: '2026-12-01T00:00:00.000Z',
+  })
+  const ctx = makeCtx({ agent: undefined })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([]), null, { wake: () => ({ ok: true }) })
+
+  assert.equal(entry.enabled, false, '会话没了，守应该自己停掉（用户主动归档 ≠ 让用户再手动清理一遍）')
+  assert.equal(entry.autoStopReason, 'session-missing', '要留下「是谁停的」痕迹，便于区分用户主动暂停')
+  assert.ok(entry.autoStoppedAt, '要记停用时刻')
+  assert.ok(entry.autoStopGoneMin >= 60, '要记丢了多久')
+  // 保留而不是删除：用户可能只是暂时归档，恢复后一次 resume 就能继续
+  assert.ok(__test.readState().watchers['o/r#auto-stop'], '停用不是删除 —— 条目要还在')
+
+  // 纯函数本身：缺参不抛、能重复调用（幂等）
+  const again = autoStopMissingSession(entry, 120)
+  assert.equal(again.changed, true)
+  assert.equal(autoStopMissingSession(null, 120).changed, false)
+})
+
+test('会话只是短暂消失（宿主重启）→ 不能被误停', async () => {
+  const entry = makeEntry('o/r#short-gone', {
+    // 刚丢几分钟，在宽限期外但没到 1 小时
+    sessionMissingSince: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+  })
+  const ctx = makeCtx({ agent: undefined })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([]), null, { wake: () => ({ ok: true }) })
+
+  assert.notEqual(entry.enabled, false,
+    '宿主刚重启导致会话短暂找不到时，不能把守停掉 —— 那会让用户每次重启都要手动恢复')
+})

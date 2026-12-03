@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.59'
+    const CLIENT_VERSION = '2.0.61'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -3888,6 +3888,11 @@ window.__ModuleLoader__.load({
         ['盯办', '把「某个仓库」和「某个会话」绑在一起：仓库有动静就叫醒会话'],
         ['轮询', '每隔一段时间问一次 GitHub「有没有新变化」（问不到会退避重试，不用管）'],
         ['限流', '单位时间内唤醒次数撞到上限：会话每小时 12 次、单条守每小时 6 次。撞上不会丢消息，条目会攒到下一轮'],
+        // Hub 三条（2.0.60）：面板里原来一个字都没提 Hub，用户看到「Hub · 分派」框
+        // 完全不知道怎么用 —— 预设随插件装好了，但没人告诉他去哪儿开。
+        ['中控 Hub', '一个新会话模式：只负责把外部事件分派给已配置的会话，自己不执行。新建会话时在模式里选「中控 Hub」'],
+        ['分派规则', 'Hub 判定「这条事件交给谁」的依据，分三档：显式指定 > 按内容正则匹配 > 你从候选里挑'],
+        ['未路由', '事件有动静但没有任何规则命中，于是留在收件箱不硬塞。补好规则或人工指定后再处理，不会丢'],
       ]
       // 版本检查结果（只读）：面板里直接告诉客户「有没有新版本、该跑什么命令」
       const [update, setUpdate] = useState(null)
@@ -4795,7 +4800,13 @@ window.__ModuleLoader__.load({
           hubRules.slice(0, 6).map((row, i) => h('li', { key: 'r' + i, className: 'dt-hub3-row' },
             h('span', { className: 'dt-hub3-tag' }, '绑定'),
             h('span', { className: 'dt-hub3-name', title: row.repo }, String(row.repo || '?')))))
-        : h('p', { className: 'dt-hub3-empty' }, '还没有跨会话分派')
+        // 空态要回答「那我该怎么用」而不是只说「还没有」（2.0.60）。
+        // 用户实测反馈：「就一个小框，也没有设置页面，我该怎么使用呢」——
+        // 根因是 Hub 预设随插件装好了、工具也有了，但面板里从没告诉人去哪儿开。
+        : h('div', { className: 'dt-hub3-empty' },
+          h('p', null, '还没有跨会话分派。'),
+          h('p', null, '用法：新建一个会话，模式选「中控 Hub」。它能读外部事件、'
+            + '判断该交给哪个已配置的会话，自己不执行命令。'))
       const hubRuleMeta = h('div', { className: 'dt-hub3-meta' },
         h('span', null, '守 ', h('b', null, String(watchers.length))),
         h('span', null, '会话 ', h('b', null, String(hubSessions.length))),
@@ -4805,10 +4816,21 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dt-hub3-tag' }, row.provider === 'gitee' ? 'GT' : 'GH'),
           h('span', { className: 'dt-hub3-name', title: [...row.repos.keys()].join(', ') },
             [...row.repos.keys()].join(' · ')))))
-      const hubColumns = h('div', { className: 'dt-hub3' },
-        hubColumn('需要我处理', hubTodoList),
-        hubColumn('Hub · 分派', h('div', null, hubRuleList, hubRuleMeta)),
-        hubColumn('信息源', hubSourceList))
+      // 三栏只在**有东西要看**时出现（2.0.60，取经 DeepSeek 官方 superagent 原型）。
+      //
+      // 官方 `docs/000-philosophy.md` 原话：
+      //   "A panel that shows only what needs a person. **A healthy state takes no space.**"
+      //
+      // 以前无论有没有内容，三栏都占一整块，里面写着「没有需要你处理的」——
+      // 那是**用一整块版面告诉人「没事」**，本身就是注意力成本。
+      // 现在：三栏全空 → 整块不渲染。信息没少（本来也是"没有"），像素少了。
+      const hubHasContent = problems.length > 0 || hubRules.length > 0 || hubSources.length > 0
+      const hubColumns = hubHasContent
+        ? h('div', { className: 'dt-hub3' },
+          hubColumn('需要我处理', hubTodoList),
+          hubColumn('Hub · 分派', h('div', null, hubRuleList, hubRuleMeta)),
+          hubColumn('信息源', hubSourceList))
+        : null
 
       const overview = [
         filterSummary,
@@ -5659,7 +5681,8 @@ window.__ModuleLoader__.load({
         // 如果不跟着搜索与筛选走，用户搜 "a/b" 时三栏仍把 c/d 显示出来 ——
         // 「不命中的要被过滤掉」这条就废了（2026-12-02 被 client.test.mjs 当场抓到）。
         // 会话右栏不放（314px 装不下）。
-        scope === 'global' && hubSessions.length > 0 && !hasActiveFilters ? hubColumns : null,
+        // 健康判定已收进 hubColumns 本身（全空就是 null），这里不再重复看 hubSessions ——
+        scope === 'global' && !hasActiveFilters ? hubColumns : null,
         overview, repoSummary) : null,
         snap.body && tab === 'judge' ? h('div', {
           id: 'sa-main-panel-judge', role: 'tabpanel', 'aria-labelledby': 'sa-main-tab-judge', className: 'dt-tabpanel',

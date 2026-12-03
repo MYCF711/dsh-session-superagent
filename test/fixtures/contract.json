@@ -44,6 +44,13 @@
       "required": []
     },
     {
+      "name": "sat_presets",
+      "params": [
+        "format"
+      ],
+      "required": []
+    },
+    {
       "name": "watch_ack",
       "params": [
         "comment",

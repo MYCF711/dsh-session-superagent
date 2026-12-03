@@ -2,6 +2,121 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.61] - 2026-12-04
+
+### Changed：中控 Hub 预设改名为 SuperAgent
+
+用户判断：「中控叫 hub 没问题，但是预设是不是应该叫 superagent？然后驼峰一下。」
+
+改名只动**预设显示层**，分派层（`hub_route` / `hub_inbox` / 「中控 Hub」那栏）保持不动 ——
+两者是不同层次：Hub 是**分派机制**，SuperAgent 是**操作者看到的模式名**。
+
+```
+config.id    hub      → superagent
+config.name  中控 Hub  → SuperAgent
+```
+
+代码里没有硬编码旧 id，改名不破坏任何绑定。
+
+### Added：sat_presets —— 预设列表现查，不写死
+
+用户要求：「可选项不应该写死，而是动态读取，dsh 当前可选哪些预设就显示哪些。」
+
+新增只读工具 `sat_presets`，从宿主的 `agentPresets` 服务现查。
+
+**关键契约：读不到 ≠ 空列表。**
+前者是「我不知道」，后者是「一个都没有」—— 对调用方是相反的意思。
+读不到时返回 `{ok:false, reason}` 并明说「这不代表没有预设，请到 GUI 模式选择器里看」。
+
+`delegatePreset` 配置项语义同步改为「留空=动态读取」，注释里写明**刻意不写死**
+standard/ptc/minimal 枚举 —— 预设会被装/卸/改名，写死清单迟早变成「列着已经不存在的选项」。
+
+### 取经：官方自己的 superagent 原型
+
+查 superagent 话题时发现 `deepseek-ai/dsh-superagent-prototype`（25k star）——
+**官方团队给 DSH 写的** superagent 研究原型。比任何外部产品都重要：同宿主、同方向。
+
+核心原则一句话：**尽可能少占用人的注意力，尽可能多给价值。**
+判据是「Every part of the project is judged by the attention it costs.」
+
+逐条对照后，我们**两条偏差最大**：
+
+| 官方原则 | 我们 |
+|---|---|
+| Few settings（一个默认值能替代就不做设置） | 7 个设置分区、9 个字段 |
+| A panel shows only what needs a person. **A healthy state takes no space.** | 健康时仍占一整块 |
+
+本轮修第二条：三栏**全空时整块不渲染**。信息没少（本来也是"没有"），像素少了。
+
+第一条做了核实：`workdir` / `delegatePreset` **没有做成表单项**，只留在 YAML 默认值里，
+符合「少一个输入框 = 少一份注意力成本」。
+
+子代理路径没做（缺能力）：官方要求「一次只问一个具体问题，用结构化形式」，
+我们只有「需要关注」列表，没有结构化提问通道 —— 这是有代价的改动，留待拍板。
+
+### 验证
+
+- 全量 **1656/1656**、fail 0（1651 → +5）
+- 契约快照已更新（新增 sat_presets 工具，有意改动）
+- preflight 40 项全过；预设契约测试 17/17（含改名后的 id 与 name 断言）
+- `sat_presets` 实测：读不到时输出 `ok:false` + 原因，未伪装成空列表
+## [2.0.60] - 2026-12-04
+
+### Fixed：会话归档后，守自动停用
+
+用户原话：「会话已经被归档，证明是 user 主动操作归档了，主理鱼自然应该同步停掉」。
+
+之前的行为是**报错 + 提示用户手动 `watch_stop`**：
+
+```
+会话已不在（连续 2801 分钟找不到）：这种守已经没意义了，用 watch_stop 停掉（或面板里删掉）
+```
+
+这是把插件该做的事推给人。会话没了是既定事实，守已经没意义，
+继续按 interval 空转只是白耗轮询，还要用户自己发现并清理。
+
+现在：丢满 1 小时 → **自动 `enabled=false`**，并留下痕迹（`autoStopReason` /
+`autoStoppedAt` / `autoStopGoneMin`），用于和「用户手动暂停」区分。
+
+**保留而不是删除**：用户可能只是暂时归档，恢复后一次 resume 就能继续；删了就找不回来。
+
+**只在丢得够久时停**（≥60 分钟）：刚丢可能只是宿主重启，那时停了会让用户每次重启都要手动恢复。
+
+### Added：默认执行者（取经 Grok Bot 生态）
+
+调研了 Grok Bot 的开源替代生态（orca 154k star、OpenMausBot 30k、codeg 4.8k 等），
+写进 `docs/取经-GrokBot生态多agent.md`。
+
+**一个重要发现**：orca 和 codeg 的支持列表里**直接列了 DeepSeek Harness** ——
+我们已经是这个生态里被支持的 agent 后端，不需要再去做「适配 orca」这种反向工作。
+
+落地一条零代价改进：`resolveTarget` 增加 `default` 规则档位。
+
+```
+优先级：explicit > pattern > default > llm > unrouted
+```
+
+取经 codeg 的 `delegation-agent-defaults`。原先四级阶梯最后直接掉进「未路由收件箱」；
+现在人可以设一个默认目标兜底。**default 必须排在 llm 之前** ——
+default 是「人已经决定过的」，llm 是「还没决定、让模型挑」，
+让人明确指定过的目标再去问模型，等于把决定权又收回去了。
+### 面板：告诉用户 Hub 怎么用
+
+用户实测反馈：「就一个小框，也没有设置页面，我该怎么使用呢？」
+
+查下来根因是**面板里一个字都没提 Hub**：预设其实随插件装好了
+（`cordis.patch.yml` 的 `preset-hub`，新建会话时在模式里选「中控 Hub」），
+`hub_route` / `hub_inbox` 两个工具也在，但没有任何一处告诉用户去哪儿开。
+
+- 术语表补 3 条：中控 Hub / 分派规则 / 未路由（15 → 18 条）
+- 「Hub · 分派」空态从一句「还没有跨会话分派」改成带用法的说明
+
+### 验证
+
+- 全量 **1653/1653**、fail 0（1651 → +2）
+- Hub 预设契约测试 17/17、术语表审计 18 条 0 死词
+- **注入验证**：回退自动停用 → 测试失败（「会话没了，守应该自己停掉」）；还原 → 全过
+- 反向用例：会话只是短暂消失（15 分钟）→ 不能被误停，避免每次宿主重启都要手动恢复
 ## [2.0.59] - 2026-12-03
 
 ### UI：按「面向 user」继续收窄，三条都落地
