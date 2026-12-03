@@ -46,7 +46,7 @@ import {
   applyWatcherAction, batchFresh, decideWake, formatWatchText,
   hasAckLabel,
   itemTrace, nextDelayMs, normalizeFilters, passesFilters, pruneWakeTimes,
-  inActiveHours, mergePollResult, filterReason, pushFiltered,
+  inActiveHours, mergePollResult, filterReason, pushFiltered, DEFAULT_FILTERS,
   staleWorktrees, worktreePlan,
 } from '../lib/watch.js'
 import { partitionItems, splitFresh, advanceSeen, recordReported, pruneSeen, newestUpdatedAt } from './fixtures/legacy-watermark.mjs'
@@ -3566,4 +3566,52 @@ test('pollPrOnce：检查时空闲、发送前 child 启动 → 记 busy 不退�
     if (previousWindow === undefined) delete process.env.DSH_SUPERAGENT_WAKE_WINDOW_MS
     else process.env.DSH_SUPERAGENT_WAKE_WINDOW_MS = previousWindow
   }
+})
+
+// ── 可信机器人白名单（取经官方 002-authorization 的 bot list）──────────────
+// 官方原话："A Source can list bots such as dependabot[bot] whose messages may become
+// inferred candidates." —— 「哪些机器人值得听」是显式名单，不是「机器人一律不看」。
+// 我们原来只有 skipBots 一刀切：开着它，dependabot 的安全更新 PR 一起被跳过；
+// 关掉它，所有机器人噪音全进来。没有中间档。
+test('filterReason：白名单里的机器人不受 skipBots 影响，其余照旧', () => {
+  const dep = { number: 1, user: { login: 'dependabot[bot]', type: 'Bot' }, state: 'open', labels: [] }
+  const other = { number: 2, user: { login: 'random-bot[bot]', type: 'Bot' }, state: 'open', labels: [] }
+
+  // 没有白名单 → 与旧行为完全一致（一刀切）
+  assert.equal(filterReason(dep, { ...DEFAULT_FILTERS, trustedBots: [] }), '机器人')
+  assert.equal(filterReason(dep, { ...DEFAULT_FILTERS }), '机器人', '缺省值必须等于旧行为')
+
+  // 白名单命中 → 放行
+  assert.equal(filterReason(dep, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'] }), null)
+  // 白名单不命中 → 仍然跳过（不能因为开了白名单就把所有机器人都放进来）
+  assert.equal(filterReason(other, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'] }), '机器人')
+
+  // 容错：@ 前缀、大小写
+  assert.equal(filterReason(dep, { ...DEFAULT_FILTERS, trustedBots: ['@dependabot[bot]'] }), null, '带 @ 前缀也要认')
+  assert.equal(filterReason(dep, { ...DEFAULT_FILTERS, trustedBots: ['Dependabot[bot]'] }), null, '大小写不敏感')
+
+  // 人类作者不受这条影响
+  const human = { number: 3, user: { login: 'alice', type: 'User' }, state: 'open', labels: [] }
+  assert.equal(filterReason(human, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'] }), null)
+})
+
+test('filterReason：白名单不能绕过其它过滤条件（它不是万能钥匙）', () => {
+  const depDraft = { number: 1, draft: true, user: { login: 'dependabot[bot]', type: 'Bot' }, state: 'open', labels: [] }
+  // 草稿过滤仍然生效：白名单只解「机器人」这一条
+  assert.equal(filterReason(depDraft, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'] }), '草稿 PR')
+
+  const depClosed = { number: 1, user: { login: 'dependabot[bot]', type: 'Bot' }, state: 'closed', labels: [] }
+  assert.equal(filterReason(depClosed, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'] }), '已关闭')
+
+  const depIgnored = { number: 1, user: { login: 'dependabot[bot]', type: 'Bot' }, state: 'open', labels: [{ name: 'wontfix' }] }
+  assert.equal(filterReason(depIgnored, { ...DEFAULT_FILTERS, trustedBots: ['dependabot[bot]'], ignoreLabels: ['wontfix'] }), '排除标签: wontfix')
+})
+
+// normalizeFilters 会**丢弃未知字段** —— 新加的配置项如果忘了在这里登记，
+// 用户填了也会被静默吞掉（本项目踩过一次：字段加在 DEFAULT_FILTERS 但没进 normalize）。
+test('normalizeFilters：trustedBots 必须被保留并剥掉 @ 前缀', () => {
+  assert.deepEqual(normalizeFilters({ trustedBots: ['@dependabot[bot]', 'renovate[bot]'] }).trustedBots,
+    ['dependabot[bot]', 'renovate[bot]'])
+  assert.deepEqual(normalizeFilters({}).trustedBots, [], '不填时是空数组（等于旧的一刀切行为）')
+  assert.deepEqual(normalizeFilters({ trustedBots: 'not-an-array' }).trustedBots, [], '异形输入不能炸')
 })
