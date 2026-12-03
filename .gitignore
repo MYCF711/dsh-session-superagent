@@ -27,3 +27,7 @@ zz-injected*
 docs/kb/zz-injected*
 .gate-recover/
 .gate-recover-verify/
+
+# 残留的本地 worktree（未跟踪）：node --test 递归扫描 test/**/*.mjs 时会把里面的
+# 其它项目测试一起跑，导致本项目门禁随机变红。2026-12-04 实测：扫到 162 个不属于本项目的用例文件。
+.agents/

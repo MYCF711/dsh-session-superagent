@@ -31,6 +31,20 @@ delete env.DSH_SUPERAGENT_NO_POLL
 delete env.DSH_SUPERAGENT_TRIGGER
 delete env.DSH_GATE_LOCK_TOKEN
 
-const args = ['--test', ...process.argv.slice(2)]
+// 默认只扫本项目的 test/ 目录，**不要**把整棵树交给 node --test。
+//
+// 为什么（2026-12-04 踩到，排查了半天）：`node --test` 不带参数时按内置规则递归发现
+// `**/test/**/*.{js,mjs,cjs}`。而本仓根下有个 `.agents/`（本地残留的 worktree，未跟踪），
+// 里面嵌着别的项目的 `packages/dsh-gate/test/config-lock.test.mjs` 等 **162 个用例文件**。
+// 后果是门禁随机变红：那个「12 写者抢 stale 锁」的压力测试在整机高负载下偶尔超时，
+// 但它根本不属于本项目 —— 单独跑本项目的测试永远看不到它，全量跑才偶发。
+// 找错方向找了几轮（先怀疑收件箱并发，暂存改动复现后才排除）。
+//
+// 显式给目录既修掉污染，也让「跑哪些用例」变成看得见的事实。
+const passThrough = process.argv.slice(2).filter(Boolean)
+// 注意：传目录（如 test/）在本机只跑出 1 个用例就失败，必须给 glob。
+// 实测 test/*.test.mjs 能正确跑 1470 个。
+const DEFAULT_PATTERN = 'test/*.test.mjs'
+const args = ['--test', ...(passThrough.length > 0 ? passThrough : [DEFAULT_PATTERN])]
 const res = spawnSync(process.execPath, args, { cwd: ROOT, env, stdio: 'inherit' })
 process.exit(res.status === null ? 1 : res.status)

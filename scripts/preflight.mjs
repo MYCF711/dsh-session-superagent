@@ -171,7 +171,11 @@ const tryRun = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: ROOT, encod
 
 // ① 单测
 {
-  const res = tryRun('node', ['--test'])
+  // 必须显式给 glob，**不能**裸跑 node --test ——
+  // 裸跑会递归发现 **/test/**/*.{js,mjs,cjs}，把本仓 .agents/ 里别的项目的用例一起跑进来
+  // （2026-12-04 实测 162 个外来文件，其中一个 stale 锁压力测试偶发超时，
+  //  导致门禁随机变红，排查了很久）。与 scripts/test.mjs 的 DEFAULT_PATTERN 保持一致。
+  const res = tryRun('node', ['--test', 'test/*.test.mjs'])
   const out = String(res.stdout || '') + String(res.stderr || '')
   const tests = (out.match(/# tests (\d+)/) || out.match(/ℹ tests (\d+)/) || [])[1]
   const pass = (out.match(/# pass (\d+)/) || out.match(/ℹ pass (\d+)/) || [])[1]
