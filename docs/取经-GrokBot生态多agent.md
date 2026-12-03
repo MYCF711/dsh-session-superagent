@@ -230,3 +230,54 @@ orca 和 codeg 都把 DeepSeek Harness 列为**被支持的 agent**。我们是�
 - 只读了 README 和 对方仓库的第 000 篇哲学文档。**001-008 那七篇没读**（域模型、授权、执行、prompts、面板、部署、架构、cookbook）。
   其中 `002-authorization` 和 `005-panel` 与我们的 Hub 最相关，**值得下一轮专门读**。
 - 它是 TypeScript 研究代码，**不是**我们这份插件的上游，两者是平行实现。
+
+---
+
+## 七、官方执行文档（003-execution）里三条值得学的
+
+### 7.1 「人的消息永远不能被新工作挡住」—— 一条硬原则
+
+> *"The configured concurrency limit applies to these slots, **with one extra slot for a
+> person's message or a status request**... New work therefore **cannot prevent a person
+> from continuing an existing Ticket**."*
+
+并发上限之外**单独留一个位子给人**。理由写得很直白：新活不能把人卡在原地。
+
+**对照我们**：会话每小时 12 次唤醒上限（`sessionMaxWakes`）是**所有来源共用**的，
+没有给人留专属位。理论上人直接发的消息不走我们的守，不会被这道闸挡；
+但**我们也没有任何机制保证这一点** —— 这条值得作为设计约束记下来。
+
+### 7.2 后台工作有硬上限，且会算进「还在干」
+
+> *"After each turn, background work has at most **30 minutes** to finish. At that limit,
+> shell jobs are killed and the Ticket is reported waiting... Subagents are allowed to continue."*
+>
+> *"When a turn ends with shell jobs or subagents still running, the Ticket **keeps its worker
+> slot and stays working**. It is not reported as waiting."*
+
+两条都很关键：**有硬期限**，且**有后台活时不许报「等待中」**（否则人以为它在等人，其实它在干）。
+
+**对照我们**：`receiptState` 恰好把「已投递等回复」和「对方正在处理」混成一个状态 ——
+这与官方「不许虚报等待」是同一个问题。我在 2.0.57 用 `waitReason` 拆了一半，
+但「有后台活时算不算等待」这层我们还没有。
+
+### 7.3 自动合并有明确阈值，且**诚实地说明它不是安全边界**
+
+> *"The default instructions allow auto-merge only for a pull request opened for the Ticket,
+> when it is ready, the required approvals cover the head commit, and **additions plus deletions
+> total fewer than 200 lines**. Before pushing another revision, the Executor withdraws auto-merge."*
+
+> *"These wrappers and directories establish **defaults, not a security boundary**.
+> A worker can still execute a program by absolute path."*
+
+两件事：**阈值写成具体数字**（200 行），**并且不吹嘘自己的隔离能力**。
+
+**对照我们**：我们有 `isolated`（一次性 git worktree），文档里也确实写了它是隔离副本、
+不是安全边界 —— 这点与官方一致，做得对。
+
+### 7.4 一条我们做不到的（诚实记录）
+
+官方的 Executor 是**独立会话 + 独立目录**（`worker-<ticket id>` + `<stateDir>/work/<短名>`）。
+我们的模块化房间里有 `executor-host` 与 `workerSessionId(ticketId)`，方向一致，
+**但没有「后台工作 30 分钟硬上限」和「有后台活时不报等待」这两层**。
+这两项都需要能观测子会话的真实运行状态，属于能指名代价的改动 —— 没做。
