@@ -134,3 +134,46 @@ test('安装脚本：不重启、不写 profile，只动 patch', () => {
   assert.ok(!/Stop-Process|taskkill|Restart-/i.test(INSTALLER), '安装脚本不许停/重启宿主（铁律 1）')
   assert.ok(!/profiles?[\/]/i.test(INSTALLER), '不该碰 profile 目录')
 })
+
+// ── 重启脚本的静态契约 ─────────────────────────────────────────────
+// `scripts/restart-dsh.ps1` 会停进程、动状态文件，出错代价高。
+// 它必须：只校验模式能用、备份+哈希校验、按端口找 pid（不按名字杀）、给回滚、不碰 cordis.patch.yml。
+const RESTART = readFileSync(join(ROOT, 'scripts', 'restart-dsh.ps1'), 'utf8')
+
+test('重启脚本：必须有 -WhatIf 只校验模式，且校验分支提前退出', () => {
+  assert.match(RESTART, /\[switch\]\$WhatIf/, '要支持 -WhatIf')
+  const whatIfAt = RESTART.indexOf('if ($WhatIf)')
+  assert.ok(whatIfAt > 0, '要有 -WhatIf 分支')
+  const after = RESTART.slice(whatIfAt, whatIfAt + 400)
+  assert.match(after, /exit 0/, '-WhatIf 必须在停进程之前退出')
+  // 停进程只能在 WhatIf 之后
+  const stopAt = RESTART.indexOf('Stop-Process')
+  assert.ok(stopAt > whatIfAt, 'Stop-Process 不能出现在 -WhatIf 分支之前')
+})
+
+test('重启脚本：按端口找 pid，不按进程名杀', () => {
+  assert.match(RESTART, /Get-NetTCPConnection/, '要用端口定位')
+  assert.match(RESTART, /Ownership|OwningProcess/, '要取端口归属的 pid')
+  assert.match(RESTART, /Stop-Process -Id \$oldPid/, '只停那个 pid')
+  assert.ok(!/Stop-Process -Name/.test(RESTART), '不许按进程名批量杀（会误伤别的实例）')
+})
+
+test('重启脚本：备份状态 + 哈希校验 + 给回滚', () => {
+  assert.match(RESTART, /Copy-Item.*StateFile/, '要备份状态文件')
+  assert.match(RESTART, /Get-FileHash/, '要校验备份哈希')
+  assert.match(RESTART, /回滚/, '要打印回滚指令')
+})
+
+test('重启脚本：不碰 cordis.patch.yml、不改 profile', () => {
+  // 只看**非注释行**：脚本注释里写着「不改 cordis.patch.yml」，那是在说明边界，不算违规
+  const exec = RESTART.split(String.fromCharCode(10)).filter((l) => !/^\s*#/.test(l)).join(String.fromCharCode(10))
+  assert.ok(!/cordis[.]patch[.]yml/.test(exec), '重启脚本不该动 patch（那是安装脚本的事）')
+  assert.ok(!/pnpm\s+add|npm\s+install/.test(exec), '不该顺手改依赖')
+})
+
+test('重启脚本：文件必须是 UTF-8 BOM（PowerShell 5.1 否则读中文会乱码）', () => {
+  const raw = readFileSync(join(ROOT, 'scripts', 'restart-dsh.ps1'))
+  assert.equal(raw[0], 0xEF, '要以 EF 开头')
+  assert.equal(raw[1], 0xBB, '要以 BB 开头')
+  assert.equal(raw[2], 0xBF, '要以 BF 开头（实测无 BOM 时中文被并入变量名，整段语法错）')
+})
