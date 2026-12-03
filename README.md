@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MYCF711/dsh-session-superagent/releases"><img src="https://img.shields.io/badge/version-2.0.63-green.svg" alt="version"></a>
+  <a href="https://github.com/MYCF711/dsh-session-superagent/releases"><img src="https://img.shields.io/badge/version-2.0.64-green.svg" alt="version"></a>
   <a href="https://www.npmjs.com/package/dsh-session-superagent"><img src="https://img.shields.io/npm/v/dsh-session-superagent?color=4D6BFE" alt="npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-4D6BFE" alt="license">
 </p>
@@ -40,6 +40,9 @@
 - **独立 worker（可选）** — `executionMode: "worker"` 每 Ticket 一个持久 worker Session，默认仍是当前会话 inline。
 - **可靠 Outbox** — CAS、同 Ticket FIFO、失败退避和崩溃恢复；评论 marker 与 messageId 防重复外发。
 - **模块化面板** — Ticket records、当前执行、健康、Outbox、回复草稿；新视图支持 zh/en。
+- **中控 Hub 分派** — `hub_route` 决定一条外部事件该交给哪个已配置会话，`hub_inbox` 查看未路由收件箱；没命中任何规则的事件**不会静默丢弃**。
+- **SuperAgent 预设** — 新建会话时模式选「SuperAgent」，就是一个只做分派、不执行命令的主控；`sat_presets` 可以现查本机有哪些预设可选。
+- **可信机器人** — `filters.trustedBots` 让 `dependabot[bot]` 这类机器人即使开着「跳过机器人」也放行，不用在「全收噪音」和「漏掉安全更新」之间二选一。
 
 ## 和 DSH 自带能力一起用
 
