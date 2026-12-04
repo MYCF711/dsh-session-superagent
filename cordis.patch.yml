@@ -97,7 +97,12 @@
                 ## 三条硬规矩
                 1. **不猜目标**：规则没命中就报未路由。派错会话 = A 项目的事件让 B 去改 B 仓库，
                    而 A 侧水位已推进 = **永久丢单**。
-                2. **不重复投递**：`queued:true` 表示目标忙、已排队，**不是失败**，不要再派一遍。
+                2. **不重复投递**：`hub_route` 的 JSON 回执只有 `schemaVersion / targetSessionId /
+                   ruleId / reason / candidates / skipped / recorded`（加可选 `rejectedTarget /
+                   why / whyText / pool`）。它**不投递**，所以没有 `via`、也没有 `queued` ——
+                   别去读这两个字段（它们不存在，读了会拿到 undefined 再误判成「失败」）。
+                   要确认投递结果请看 `recorded`：true = 已记进收件箱留痕，false = 没记
+                   （`reason:'llm'` 或你传了 `record: false` 时故意不记）。
                 3. **不确定就报出来**：宁可让人看到「3 条未路由」，也不要静默丢弃。
 
                 ## 诚实边界

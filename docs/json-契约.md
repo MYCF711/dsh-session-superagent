@@ -236,6 +236,8 @@
 | `presets` | 稳定 |
 | `partial` | 稳定 |
 | `note` | 可选 |
+| `unnamed` | 可选 |
+| `unnamedNote` | 可选 |
 
 **`presets`**
 
@@ -245,6 +247,8 @@
 | `name` | 实验 |
 | `description` | 实验 |
 | `source` | 实验 |
+| `hasName` | 稳定 |
+| `hasDescription` | 稳定 |
 
 ## watch_pr_status
 

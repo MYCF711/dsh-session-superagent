@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.89'
+    const CLIENT_VERSION = '2.0.90'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -5676,7 +5676,13 @@ window.__ModuleLoader__.load({
         unrouted.count > 0
           ? h('div', { className: 'dt-banner', role: 'status', 'aria-atomic': 'true' },
             h('p', null, '有 ' + unrouted.count + ' 条未路由：它们有动静但没命中任何规则，还没派出去。'
-              + '（已留在收件箱里；补好规则后**不会自动重新判定**，要处理请在收件箱里选它重新路由）'),
+              // 原来这句写「要处理请在收件箱里选它重新路由」—— 面板里**没有**这个入口，
+              // 也没有任何重放 API（双盲 B 组 2026-12-04 实测全仓 0 处实现）。
+              // 承诺一个不存在的按钮，比不提示更糟：用户会去找，找不到就以为坏了。
+              // 改成用户**真的能做**的事：补规则 + 用 hub_inbox 看/清。
+              + '（已留在收件箱，补好规则后**不会自动重新判定**。'
+              + '补完规则后请用 hub_inbox 查看具体条目、用 hub_inbox drop 清掉已过时的；'
+              + '要让它重新走一遍规则，需要把事件重新发出来）'),
             unrouted.recent.length > 0
               ? h('p', null, '最近：' + unrouted.recent.slice(-3).map((row) => {
                 const subject = String((row && row.subject) || '（无 subject）')

@@ -143,7 +143,7 @@ test('新登记的 hub_route / hub_inbox / sat_presets / watch_pr_status 字段�
     'hub_inbox 根字段变了：' + Object.keys(inbox).join(','))
 
   const presets = await parse('sat_presets', {})
-  assert.ok(sameSet(Object.keys(presets), Object.keys(manifest.sat_presets.root)),
+  assert.ok(sameSetWithOptional(Object.keys(presets), Object.keys(manifest.sat_presets.root), manifest.sat_presets.root),
     'sat_presets 根字段变了：' + Object.keys(presets).join(','))
   // presets[] 的每条字段（有数据时才核）
   if (Array.isArray(presets.presets) && presets.presets.length) {

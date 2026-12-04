@@ -171,13 +171,17 @@
       "sources": "stable",
       "presets": "stable",
       "partial": "stable",
-      "note": "optional"
+      "note": "optional",
+      "unnamed": "optional",
+      "unnamedNote": "optional"
     },
     "presets": {
       "id": "stable",
       "name": "experimental",
       "description": "experimental",
-      "source": "experimental"
+      "source": "experimental",
+      "hasName": "stable",
+      "hasDescription": "stable"
     }
   },
   "watch_pr_status": {
