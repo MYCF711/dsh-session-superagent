@@ -2,6 +2,69 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.88] - 2026-12-04
+
+### Fixed：两条 Blocker —— 一条让新用户首次 ack 必崩，一条让用户以为守全丢了
+
+双盲 B 组（产品契约视角）报 2 Blocker。两条都改完并在 2.0.87 上实测复验。
+
+---
+
+#### ① [Blocker] Gitee 首次 ack 必定抛 `ReferenceError`
+
+```js
+5528:  why = { ...why, hint: ... + label + ... }   // ← 用 label
+5533:  const label = LABELS[why.kind] || ...         // ← 在这里才声明
+```
+
+`const` 的**暂时性死区**：5533 的声明让 5528 的引用在自己的块内失效。
+
+触发路径窄但**必经**：Gitee 守 + ack 失败 + 判为 `notfound`。
+而没配 Gitee token 的新用户，`acknowledge()` 正好返回 404 文本 ——
+**装完插件第一次 ack 一个 issue 就崩**（B 组实测 5/5 复现）。
+
+**为什么 1511 条单测没拦住**：`test/` 对这条失败分支零覆盖。
+所有测试都在测成功路径，没人测「失败之后的那几行」。
+
+**修**：把 `LABELS` 与 `label` 的声明移到 Gitee 特例分支之前。
+
+#### ② [Blocker] `watch_status` 过滤掉全部 PR 守后回「没有守」
+
+只有 PR 守时输出 `(no watchers)`，JSON 是 `watchers: []` ——
+与「真的一条守都没有」**无法区分**。
+
+用户看到的：明明建过守，`watch_status` 说没有，于是以为插件坏了或者守丢了。
+实际守好好跑着，只是归 `watch_pr_status` 管（水位与唤醒语义都不同）。
+
+**这不是「设计分家」的问题，而是「分家没告诉任何人」** —— 工具 description 自称
+"Report active watchers"，更强化了误解。
+
+**修**：只有 PR 守时明确说出来并指路：
+
+```
+(no issue watchers) 你还有 1 条 **PR 守**（acme/y），它们不在这里列出
+—— 用 watch_pr_status 看 PR 守，watch_pr_ack 推评论水位。
+```
+
+JSON 同步增加 `prWatchersOnly` 计数与 `hint` 字段。
+
+### 验证
+
+- 全量 **1513/1513**、fail 0（1511 → +2）
+- B1：Gitee ack 失败路径连续 3 次返回结构化 `ok:false`，不再抛异常
+- B2：只有 PR 守时文本与 JSON 都明确指路
+- 注入验证（B1 用 node 脚本把声明挪回使用之后）：测试立刻变红，报
+  `Cannot access 'label' before initialization` —— 与 B 组报告的错误逐字一致；还原 → 转绿
+
+### 一点自我检查
+
+**B1 的成因不是「写错了」，是「那段代码从没被执行过」。**
+
+我写 Gitee 特例分支时，`label` 还在上面几十行之外的思维里；把 `LABELS` 表挪下来时，
+没意识到这一挪会让上面那行的引用变成 TDZ。
+
+**而它躲过了 1511 条单测，因为所有测试都在测成功路径。**
+失败分支的代码，如果没人为它写一条「让它失败」的用例，就等同于没被写过。
 ## [2.0.87] - 2026-12-04
 
 ### Fixed：ReDoS 护栏第七次被打穿 —— 这次不再补枚举，改成运行时熔断
