@@ -2,6 +2,55 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.82] - 2026-12-04
+
+### Fixed：四条工具在写盘失败时照报「成功」
+
+双盲 A 组遗留的最后一条 High。`writeState` 的契约是**写盘失败静默吞掉**、
+只把失败记进 `writeError` 并正常返回 —— 所以调用方必须自己看那个字段。
+
+`hub_inbox` 看了。`watch_start` / `watch_stop` / `watch_pr_stop` **没看**。
+
+#### 实测（`chmod 444` 制造必然失败）
+
+| 工具 | 修前回执 | 盘上实际 |
+|---|---|---|
+| `watch_start` | `watching acme/new → session S1 every 60s`，JSON `ok:true` | **`watchers = []`** |
+| `watch_stop`（暂停） | `stopped acme/x#S1` | `enabled` 还是 `true` |
+| `watch_stop`（删除） | `deleted acme/x#S1（deleted:true）` | id 还在，`deleted` 为 null |
+| `watch_pr_stop`（暂停） | `stopped pr:acme/y#S1` | `enabled` 还是 `true` |
+| `watch_pr_stop`（删除） | `deleted pr:acme/y#S1（deleted:true）` | id 还在 |
+
+**后果**：用户以为守建好了，实际一条都没有；以为停掉了，实际还在跑、还在继续唤醒、
+继续花配额。而 `watch_status` 之后只会说「没守」，不会说「你刚才那条根本没写进去」。
+
+#### 修法
+
+四处写盘全部接住返回值并检查 `writeError`，失败时回 `[error: ...]` 并说清后果：
+
+- 建守失败 → 「这条守**没有**保存，也不会开始轮询」
+- 删除失败 → 「这条守**还在**」
+- 暂停失败 → 「这条守**仍在运行**」
+
+`watch_start` 还额外保证：写盘失败时**不启动定时器** —— 否则会留下一个「盘上没有、
+内存里在跑」的幽灵守。
+
+两处公共文案抽成常量 `WRITE_FAIL_DELETE_HINT` / `WRITE_FAIL_PAUSE_HINT`，
+因为门禁有一条「同一句文案不能出现两次」的规则。
+
+### 验证
+
+- 全量 **1505/1505**、fail 0（1504 → +1）
+- 五条路径实测全部回 `[error: ...]`，不再出现 `watching` / `stopped` / `deleted`
+- 注入验证：把 `if (savedStart && savedStart.writeError)` 改成 `if (false && ...)` → 测试立刻变红；还原 → 转绿
+- 门禁 40 项全过（含「整句文案不重复」0 处）
+
+### 一点自我检查
+
+这条缺陷的特征是**「同一个仓库里已经修过一遍，只是没覆盖到全部调用点」** ——
+`hub_inbox` 的写法就是正确范本，摆在那里，但另外四个工具没跟上。
+
+更值得记的是：我修一处时没有顺手搜一遍同类调用点。
 ## [2.0.81] - 2026-12-04
 
 ### 第四轮双盲：两组独立审查报 3 Blocker + 7 High，逐条修完

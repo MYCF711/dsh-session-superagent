@@ -64,3 +64,50 @@ test('收件箱并发：4 进程同时各写 10 条，40 条一条都不能丢',
       + '，seenCount>1=' + (state.unrouted || []).filter((x) => (Number(x.seenCount) || 0) > 1).length)
   assert.equal(subjects.length, procs * per, '总条数不对：' + subjects.length)
 })
+
+// ── 写盘失败必须报错，不能假成功（双盲 A 组 2026-12-04 High）──────────
+// writeState 的契约是「写失败静默吞掉，只记 writeError 并正常返回」，调用方不看就是假成功。
+// 实测：chmod 444 之后 watch_start 回 ok:true / watching，而盘上 watchers 仍是 []；
+// watch_stop / watch_pr_stop 回 stopped / deleted，盘上 enabled 还是 true、id 还在。
+// 用户以为停了，实际守还在跑、还在花配额。
+//
+// hub_inbox 早就检查了 writeError —— 同一类缺陷只是没覆盖到这几个工具。
+test('写盘失败时 watch_start / watch_stop / watch_pr_stop 都必须如实报错', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, chmodSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('write-fail-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const sp = join(dir, 'watchers.json')
+  writeFileSync(sp, JSON.stringify({
+    schemaVersion: 1,
+    watchers: {
+      'acme/x#S1': { id: 'acme/x#S1', repo: 'acme/x', sessionId: 'S1', intervalSec: 60, enabled: true, provider: 'github' },
+      'pr:acme/y#S1': { id: 'pr:acme/y#S1', repo: 'acme/y', sessionId: 'S1', intervalSec: 60, enabled: true, provider: 'github', kind: 'pr' },
+    },
+  }), 'utf8')
+  const mod = await import('../lib/index.js?write-fail=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  chmodSync(sp, 0o444)  // 制造写盘必然失败
+  const call = async (name, args) => String(await bag.find((t) => t.name === name).execute(args))
+  const cases = [
+    ['watch_start', { repo: 'acme/new' }, '建守'],
+    ['watch_stop', { repo: 'acme/x' }, '暂停'],
+    ['watch_stop', { repo: 'acme/x', delete: true }, '删除'],
+    ['watch_pr_stop', { repo: 'acme/y' }, 'PR 暂停'],
+    ['watch_pr_stop', { repo: 'acme/y', delete: true }, 'PR 删除'],
+  ]
+  for (const [name, args, label] of cases) {
+    const out = await call(name, args)
+    assert.ok(out.includes('[error:'), label + ' 写盘失败时必须报错，实际回：' + out.slice(0, 60))
+    assert.equal(/^(watching|stopped|deleted)/.test(out), false, label + ' 不能回「成功」动词')
+  }
+})
