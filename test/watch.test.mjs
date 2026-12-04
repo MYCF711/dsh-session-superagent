@@ -3777,3 +3777,35 @@ test('writeState：writeError 不能被序列化进状态文件', async () => {
   const disk2 = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
   assert.equal(Object.hasOwn(disk2, 'writeError'), false)
 })
+
+// ── 活锁场景：别人的新鲜锁一直占着（2026-12-04 自查发现）────────────────
+// 重试原来是「600 次 × 最多 50ms ≈ 30 秒」的纯次数预算。活锁时锁是别人的、又没过期，
+// 等到天荒地老也不可能成功 —— 而实测单次写入要阻塞 35.6 秒，
+// 期间整个宿主事件循环完全冻结。
+//
+// 改成 3 秒总预算：正常竞争（毫秒级）完全够用，真拿不到就快速失败，
+// 由 writeState 的 catch 把 `state write lock timed out` 记进 writeError，让上层能看见。
+test('状态写锁：活锁时必须快速失败并如实报告，不能冻结半分钟', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('lock-live-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?lock-live=' + Date.now())
+  // 先正常写一次（建立状态文件）
+  mod.__test.writeState({ watchers: {} })
+  // 造一把「别人的、新鲜的」锁：mtime 是现在，不会被当过期回收
+  writeFileSync(join(dir, 'watchers.json.lock'), 'someone-else')
+  const t0 = Date.now()
+  const merged = mod.__test.writeState({ watchers: { b: { repo: 'c/d' } } })
+  const ms = Date.now() - t0
+  // 必须快速失败（预算 3 秒，留些余量给慢机器）
+  assert.ok(ms < 8000, '活锁应快速失败，实际耗时 ' + ms + 'ms（旧版约 35600ms）')
+  // 失败必须可见：返回值上要有 writeError，不能假装成功
+  assert.ok(merged && merged.writeError, '锁超时必须记进 writeError，否则上层以为写成功了')
+  assert.ok(String(merged.writeError.message).includes('lock timed out'),
+    '错误信息要说清是锁超时：' + String(merged.writeError.message))
+})
