@@ -499,3 +499,34 @@ test('sat_presets：拿不到宿主注册表时，仍要给出自己确定知道
       '宿主没交出来的预设不能编造：' + made)
   }
 })
+
+// 取经 dsh-chief 6.1：它按宿主版本给三档兼容状态（完整可用/走适配层/提示升级）。
+// 我们只在 package.json 声明了 engines.dsh 范围，**运行时从不检查**。
+//
+// 但关键约束是：**运行时版本号读不到就不能编**。
+// 官方实现几乎都在 asar 内，profileContext 能确认的字段只有 startedBundles。
+test('watch_doctor：宿主版本读不到时要明说，不能编造版本号', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  process.env.DSH_SUPERAGENT_STATE = tempDir('ver-')
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?ver=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    // 一个不提供 profileContext 的 ctx：模拟真实宿主（我们确认它没给 version）
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const doctor = bag.find((t) => t.name === 'watch_doctor')
+  assert.ok(doctor, 'watch_doctor 必须注册')
+  const out = String(await doctor.execute({}))
+  const line = out.split('\n').find((l) => l.includes('宿主版本'))
+  assert.ok(line, '必须报告宿主版本档位：' + out.slice(0, 200))
+  assert.ok(line.includes('读不到'), '读不到时要明说：' + line)
+  assert.ok(line.includes('>=0.2.2-rc.1'), '要给出声明的兼容范围供人判断：' + line)
+  // 反向：不能出现任何具体的伪版本号
+  assert.equal(/\d+\.\d+\.\d+/.test(line.replace('0.2.2-rc.1', '').replace('0.3.0', '')), false,
+    '不能编造宿主版本号：' + line)
+})
