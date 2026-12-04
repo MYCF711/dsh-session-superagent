@@ -69,7 +69,7 @@ test('结构化输出的每个字段都在稳定性清单里（新增字段必�
   const stop = JSON.parse(await byName('watch_stop').execute({ repo: 'o/stab', format: 'json' }))
   const ack = JSON.parse(await byName('watch_ack').execute({ repo: 'o/stab', number: 1, format: 'json' }))
 
-  assert.ok(sameSet(Object.keys(status), Object.keys(manifest.watch_status.root)), 'watch_status 根字段变了：' + Object.keys(status).join(','))
+  assert.ok(sameSetWithOptional(Object.keys(status), Object.keys(manifest.watch_status.root), manifest.watch_status.root), 'watch_status 根字段变了：' + Object.keys(status).join(','))
   assert.ok(sameSetWithOptional(Object.keys(status.watchers[0]), Object.keys(manifest.watch_status.watcher), manifest.watch_status.watcher), 'watcher 字段变了：' + Object.keys(status.watchers[0]).join(','))
   assert.ok(sameSet(Object.keys(status.session), Object.keys(manifest.watch_status.session)), 'session 字段变了：' + Object.keys(status.session).join(','))
   assert.ok(sameSet(Object.keys(doctor), Object.keys(manifest.watch_doctor.root)), 'watch_doctor 根字段变了')
@@ -98,7 +98,7 @@ test('清单里不能有已经不存在的字段（避免清单自己腐烂）',
   const byName = (name) => tools.find((tool) => tool.name === name)
   const status = JSON.parse(await byName('watch_status').execute({ format: 'json' }))
   // 空状态时 watchers 为空：先用结构清单校验根与 session
-  assert.ok(sameSet(Object.keys(status), Object.keys(manifest.watch_status.root)))
+  assert.ok(sameSetWithOptional(Object.keys(status), Object.keys(manifest.watch_status.root), manifest.watch_status.root))
   const declared = Object.entries(manifest.watch_status.watcher).filter(([, level]) => level === 'stable').length
   assert.ok(declared > 0, '至少要有一个 stable 字段')
   for (const [, level] of Object.entries(manifest.watch_status.watcher)) {
@@ -134,7 +134,7 @@ test('新登记的 hub_route / hub_inbox / sat_presets / watch_pr_status 字段�
     rules: [{ kind: 'pattern', match: 'repo:o/', sessionId: sid }],
     candidates: [sid],
   })
-  assert.ok(sameSet(Object.keys(route), Object.keys(manifest.hub_route.root)),
+  assert.ok(sameSetWithOptional(Object.keys(route), Object.keys(manifest.hub_route.root), manifest.hub_route.root),
     'hub_route 根字段变了：' + Object.keys(route).join(','))
 
   // hub_inbox：空箱也要能核对根字段
@@ -155,4 +155,13 @@ test('新登记的 hub_route / hub_inbox / sat_presets / watch_pr_status 字段�
   const prStatus = await parse('watch_pr_status', {})
   assert.ok(sameSet(Object.keys(prStatus), Object.keys(manifest.watch_pr_status.root)),
     'watch_pr_status 根字段变了：' + Object.keys(prStatus).join(','))
+
+  // **watcher 这一层以前一次都没核过**（双盲 B 组 2026-12-04 H7）：
+  // 清单里登记了 8 个字段，实际漂到 24 个，没有任何测试会红。
+  // 有数据时才核 —— 空列表没有 watcher[0]。
+  if (Array.isArray(prStatus.watchers) && prStatus.watchers.length) {
+    assert.ok(sameSetWithOptional(Object.keys(prStatus.watchers[0]),
+      Object.keys(manifest.watch_pr_status.watcher), manifest.watch_pr_status.watcher),
+      'watch_pr_status.watchers[] 字段变了：' + Object.keys(prStatus.watchers[0]).join(','))
+  }
 })

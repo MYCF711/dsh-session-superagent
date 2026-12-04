@@ -31,7 +31,7 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
 想确认现在有哪些：
 
 ```
-在任意会话里问模型：调用 watch_status（format: json），看返回里的 sessionId / ownerSessionId
+在任意会话里问模型：调用 watch_status（format: json），看返回里每个守的 sessionId。（`ownerSessionId` 是「谁建的这条守」，**watch_status 不返回它** —— 要区分「自己建的」和「别人派给我的」，得看面板或 `/session-superagent/state` 路由。）
 ```
 
 或者在面板看「主理中」列表。
@@ -60,7 +60,9 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
    - 规则是有序数组，首个命中生效
    - `{kind:'explicit', sessionId}` —— 人工指定，最高优先
    - `{kind:'pattern', match:'<正则>', sessionId}` —— 按 subject 匹配
-   - `{kind:'llm'}` —— 前两类都没命中时，由你从返回的 candidates 里挑一个
+   - `{kind:'default', sessionId}` —— 不看内容，兜底落到指定会话
+   - `{kind:'llm'}` —— 前三类都没命中时，由你从返回的 candidates 里挑一个
+   （优先级：explicit > pattern > default > llm）
 3. 看 `hub_route` 的返回：
    - 有 `targetSessionId` → 说明规则已经定了，**不要重复判断**，直接进入投递
    - 返回 `reason:'unrouted'` → **不要硬挑**，把事件留在收件箱，并在你的报告里写明
@@ -71,7 +73,8 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
    - 要撤掉某条守用 `watch_stop`（需 `repo`）；PR 守用 `watch_pr_stop`
    - 工具只有这些：`watch_start` / `watch_stop` / `watch_status` / `watch_trace` /
      `watch_ack` / `watch_doctor` / `watch_pr_start` / `watch_pr_stop` / `watch_pr_status` /
-     `watch_pr_ack` / `hub_route`。在这个清单之外的工具名一律不要臆造。
+     `watch_pr_ack` / `hub_route` / `hub_inbox` / `sat_presets`。在这个清单之外的工具名一律不要臆造。
+     （另有 `github` / `repo_here` 两个通用工具存在，但派活时不要用它们。）
 
 ## 三条硬规矩
 1. **不猜目标**：规则没命中就报「未路由」，不许自己挑一个看起来像的会话。
@@ -98,7 +101,7 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
 |---|---|
 | 规则写错，命中到错误的会话 | 那条事件会投给错的人。**它不会自动纠正** |
 | LLM 级挑错 | 同上，且更难解释 |
-| 未路由 | 事件留在收件箱，**不丢**，但要人去看 |
+| 未路由 | 事件留在收件箱，但要人去看。**收件箱最多留 50 条**，第 51 条会挤掉最旧的一条（`hub_route` 回执用 `droppedByCap` 报出这次挤掉几条）—— 长期没人看就会开始丢最旧的事件 |
 
 所以规则顺序很重要：**能写 `explicit` / `pattern` 的，就不要留给 `llm`**。
 
@@ -107,7 +110,7 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
 ## 怎么确认它在工作
 
 ```
-watch_status（format: json）          看每个守的 sessionId / ownerSessionId
+watch_status（format: json）          看每个守的 sessionId（ownerSessionId 不在回执里，见上）
 /session-superagent/state            看 unrouted.count —— 未路由的事件都在这里
 watch_trace                          问「这一条为什么没叫醒 / 为什么叫醒了」
 ```

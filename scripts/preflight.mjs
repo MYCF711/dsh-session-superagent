@@ -677,9 +677,26 @@ if (SKIP_MAINTENANCE) {
   for (const rel of docs) {
     let text = ''
     try { text = readFileSync(join(ROOT, rel), 'utf8') } catch { continue }
-    for (const m of text.matchAll(/(\d{1,3})\s*项检查?/g)) {
-      const n = Number(m[1])
-      if (!modes.has(n)) bad.push(rel + ' 写「' + n + ' 项」→ 合法值 ' + [...modes].sort((a, b) => a - b).join(' / '))
+    // 直接匹配短语结构，而不是「行内提到 preflight 就扫全部数字」。
+    //
+    // 前几版踩过的三个坑，都由这个改法一并解决：
+    //   1. 「2 项不通过」「11 项 UI 静态审计」是别的计数 —— 只要它们不是
+    //      紧跟 preflight / 门禁，就不该判
+    //   2. 「共 1520 项」从中间截出 520 —— 加数字边界
+    //   3. 「早期文档写 9 项」是引用旧值 —— 跳过历史行
+    //
+    // 语法：preflight|门禁 ... N 项（中间最多 24 个字符，允许「共 **41** 项」这类修饰）
+    for (const line of text.split('\n')) {
+      if (/早期|历史|曾经|实测|旧版/.test(line)) continue
+      const saysFull = /全量|不带\s*--fast|完整/.test(line)
+      const ok = saysFull ? [here + 1] : [here, here - 1]
+      const re = /(?:preflight|门禁)[^\n]{0,24}?(?<![0-9])(\d{1,3})\s*项(?!数|目)/g
+      for (const m of line.matchAll(re)) {
+        const n = Number(m[1])
+        if (!ok.includes(n) && !modes.has(n)) {
+          bad.push(rel + ' 写「' + n + ' 项」→ 合法值 ' + [...new Set([...ok, here - 1, here])].sort((x, y) => x - y).join(' / '))
+        }
+      }
     }
   }
   record('文档项数一致', bad.length === 0,

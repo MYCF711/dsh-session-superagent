@@ -4,7 +4,9 @@
     "root": {
       "schemaVersion": "stable",
       "session": "stable",
-      "watchers": "stable"
+      "watchers": "stable",
+      "prWatchersOnly": "optional",
+      "hint": "optional"
     },
     "session": {
       "id": "stable",
@@ -151,7 +153,9 @@
       "rejectedTarget": "optional",
       "why": "optional",
       "whyText": "optional",
-      "pool": "optional"
+      "pool": "optional",
+      "skippedRules": "optional",
+      "droppedByCap": "optional"
     },
     "skipped": {
       "ruleId": "stable",
@@ -169,7 +173,11 @@
       "reason": "stable",
       "at": "stable",
       "why": "optional",
-      "whyText": "optional"
+      "whyText": "optional",
+      "ruleId": "optional",
+      "candidates": "optional",
+      "pool": "optional",
+      "seenCount": "optional"
     }
   },
   "sat_presets": {
@@ -182,7 +190,8 @@
       "partial": "stable",
       "note": "optional",
       "unnamed": "optional",
-      "unnamedNote": "optional"
+      "unnamedNote": "optional",
+      "reason": "optional"
     },
     "presets": {
       "id": "stable",
@@ -206,13 +215,29 @@
       "capped": "stable"
     },
     "watcher": {
+      "receipt": "stable",
+      "id": "stable",
       "repo": "stable",
       "provider": "stable",
       "sessionId": "stable",
+      "kind": "stable",
       "enabled": "stable",
       "intervalSec": "stable",
       "seenComments": "stable",
+      "tracked": "stable",
+      "observe": "stable",
+      "activeHours": "stable",
+      "audit": "stable",
+      "adversarialAudit": "stable",
+      "auditMode": "stable",
+      "goal": "stable",
+      "deferReason": "optional",
+      "lastDeferred": "optional",
       "lastPoll": "optional",
+      "lastWake": "optional",
+      "lastWakeCount": "stable",
+      "consecutiveFailures": "stable",
+      "nextAt": "optional",
       "lastError": "optional"
     }
   }

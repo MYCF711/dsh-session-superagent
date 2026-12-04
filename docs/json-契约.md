@@ -15,6 +15,8 @@
 | `schemaVersion` | 稳定 |
 | `session` | 稳定 |
 | `watchers` | 稳定 |
+| `prWatchersOnly` | 可选 |
+| `hint` | 可选 |
 
 **`session`**
 
@@ -207,6 +209,8 @@
 | `why` | 可选 |
 | `whyText` | 可选 |
 | `pool` | 可选 |
+| `skippedRules` | 可选 |
+| `droppedByCap` | 可选 |
 
 **`skipped`**
 
@@ -234,6 +238,10 @@
 | `at` | 稳定 |
 | `why` | 可选 |
 | `whyText` | 可选 |
+| `ruleId` | 可选 |
+| `candidates` | 可选 |
+| `pool` | 可选 |
+| `seenCount` | 可选 |
 
 ## sat_presets
 
@@ -250,6 +258,7 @@
 | `note` | 可选 |
 | `unnamed` | 可选 |
 | `unnamedNote` | 可选 |
+| `reason` | 可选 |
 
 **`presets`**
 
@@ -285,13 +294,29 @@
 
 | 字段 | 稳定性 |
 |---|---|
+| `receipt` | 稳定 |
+| `id` | 稳定 |
 | `repo` | 稳定 |
 | `provider` | 稳定 |
 | `sessionId` | 稳定 |
+| `kind` | 稳定 |
 | `enabled` | 稳定 |
 | `intervalSec` | 稳定 |
 | `seenComments` | 稳定 |
+| `tracked` | 稳定 |
+| `observe` | 稳定 |
+| `activeHours` | 稳定 |
+| `audit` | 稳定 |
+| `adversarialAudit` | 稳定 |
+| `auditMode` | 稳定 |
+| `goal` | 稳定 |
+| `deferReason` | 可选 |
+| `lastDeferred` | 可选 |
 | `lastPoll` | 可选 |
+| `lastWake` | 可选 |
+| `lastWakeCount` | 稳定 |
+| `consecutiveFailures` | 稳定 |
+| `nextAt` | 可选 |
 | `lastError` | 可选 |
 
 ---

@@ -115,7 +115,7 @@ UI 模组采用**选择性官方强复刻**：只对齐会话级需要的 Ticket
 
 ```sh
 npm test                    # 全量单测（必须离线开关；裸 node --test 会真去 spawn gh）
-node scripts/preflight.mjs  # 44 项门禁（全量；--fast 跳过门禁自检与冒烟）
+node scripts/preflight.mjs  # 门禁项数以实跑摘要为准（--fast 41 / 全量 42；--fast 跳过门禁自检与冒烟）
 node scripts/ui-audit.mjs   # UI 11 项
 node scripts/render-preview.mjs preview.html
 ```
@@ -165,7 +165,7 @@ pm_token.txt`，**只经 shell 变量注入临时 npmrc**，不 echo、不复制
 
 ## 十、当前基线
 
-2.0.93；全量 **1518/1518**、房间边界 **20/20**、preflight **44 项**（贡献归属仅 PR CI 执行，本地 / main push 为 SKIP）、UI **11/11**。
+2.0.95；全量 **1520/1520**、房间边界 **20/20**、preflight **41 项**（--fast）/ 42 项（全量）（贡献归属仅 PR CI 执行，本地 / main push 为 SKIP）、UI **11/11**。
 无 `webServer` 的 headless 实例已完成 `watch_start`、重新 import/apply 与 interval 恢复验收；单守异常隔离及 `lastError` 落盘有独立测试。
 真实 Chromium：Issue #58 多段添加 / 编辑 / 删除 / 保存四项通过；Issue #60「只看新评论」新建、编辑保存与两次回读 **4/4** 通过。完整 harness 的 rc.2 Orbit/Modal 三项失败已由未改 main 复现（main 57/60，本分支含 #60 为 65/68），不记为本功能通过项。
 真实 `github` 工具 `POST /markdown` 请求体端到端验证通过（无仓库副作用）。
