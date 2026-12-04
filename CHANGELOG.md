@@ -3,6 +3,66 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.97] - 2026-12-05
+
+### Fixed：persona 教模型传两个「不生效」的参数（双盲 B 组 H3 / H4）
+
+`cordis.patch.yml` 的 persona 是**给模型看的说明书**。它写了两个「可选默认值」，两个都不准。
+
+#### H3：`delegatePreset` 是一个没有任何消费者的参数
+
+persona 说：
+
+> `delegatePreset`：派活时的默认目标预设。留空 = 用 `sat_presets` 现查现选。
+
+实测：`delegatePreset` 在 `lib/` 与 `client.js` 里出现 **0 次**。`watch_start` 的 26 个参数里没有它。
+
+模型照着传，值被 schema 静默吞掉 —— 不报错、不落盘、不生效。用户会在很久以后才发现「派出去的会话用的不是指定的模式」，而此时所有分派记录都显示「成功」。
+
+顺带暴露一个更根本的问题：`sat_presets` 这个工具的唯一用途是「选预设」，而选出来的预设**没有任何参数可以传**。它的产出无处落地。
+
+**修**：persona 改成直说「当前无消费者，传了也不会生效」，并说明 `sat_presets` 只读、选完由人决定要不要改配置。
+
+#### H4：`workdir` 被说成「派活时的默认工作目录」
+
+persona 说「派活时的默认工作目录」，而工具自己的描述是「Repository used for isolation worktrees」。
+
+实测：`workdir` 唯一的使用点是 `prepareIsolation`，而它第一行就把它挡掉 —— `if (!entry || !entry.isolated || !entry.workdir) return null`。
+
+也就是说：**不传 `isolated: true` 时，`workdir` 完全不影响派活目录**。
+
+persona 与工具描述对同一个参数给出两种互相矛盾的定义，而 Hub 只读得到 persona。用户想指定派活目录，传了 `workdir` 没传 `isolated` —— 值落盘了、`watch_status` 里也能看到，但派活目录其实由 `process.cwd()` 决定。
+
+**修**：persona 改成真实语义（只在 `isolated: true` 时作为隔离 worktree 的根仓库路径）。
+
+### Added：一条把 persona 与工具 schema 接起来的测试
+
+这类缺陷**没有任何测试在管** —— persona 是 YAML 里的一段话，工具参数是 JS 对象，两者之间没有契约。
+
+新增 `test/hub-preset.test.mjs` 用例：
+
+- 扫 persona 里「这个值原样传给 `watch_start({ xxx })`」句式点到的参数名，逐个核对它真的在 `watch_start.parameters` 里
+- 若 persona 提到 `delegatePreset`，则必须明确说它不生效
+
+注入验证：把 `delegatePreset` 改回「派活时的默认目标预设」→ 测试变红并精确报出
+「delegatePreset 在 watch_start 里不存在，persona 必须明确说它不生效」；还原 → 转绿。
+
+### 验证
+
+- 全量 **1523/1523**、fail 0（1522 → +1）
+- YAML 结构完整（165 行、无 tab、关键键齐备）
+- preflight 41 项全过
+
+### B 组状态
+
+| 级别 | 总数 | 已修 |
+|---|---|---|
+| Blocker | 1 | 1 |
+| High | 10 | **10** |
+| Medium | 11 | 0（下一批） |
+| Low | 3 | 0（下一批） |
+
+**B 组全部 Blocker 与 High 已清零。**
 ## [2.0.96] - 2026-12-05
 
 ### Fixed：A 组剩余两条 High —— 状态恢复与写失败口径
