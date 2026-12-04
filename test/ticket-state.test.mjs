@@ -223,3 +223,41 @@ test('waiting 与 executor-idle 可被下游区分（这是加 waitReason 的全
   assert.equal(h, 'needs-human')
   assert.equal(i, 'executor-idle')
 })
+
+// ── A5：ended 只能人类 resume，系统任何路径都不得回退（取经文档 A5 项）──
+// 为什么必须反向锁死：Ticket 一旦被系统自己「复活」，就会绕过人的判断去重新派工，
+// 而 it 曾经已经判定结束 —— 这会静默消耗执行资源，且从面板上看不出是谁按的。
+// 这类约束只写注释不够，必须有断言钉住，否则下次重构很容易顺手放宽。
+test('resume：系统 actor 一律拒绝，只有 human 能复活 ended Ticket', async () => {
+  const { create, end, resume } = await import('../lib/rooms/ticket-state.js')
+  const base = create({ id: 't1', source: 'github', threadKey: 'o/r#1', title: 'x' })
+  const ended = end(base, { actor: 'system', at: '2026-12-04T00:00:00Z', reason: 'done' })
+  assert.equal(ended.status, 'ended', '前置：Ticket 已结束')
+  // 反向：所有非 human 的 actor 都必须被拒
+  for (const actor of ['system', 'agent', 'executor', 'worker', 'automation', '']) {
+    assert.throws(
+      () => resume(ended, { actor, at: '2026-12-04T01:00:00Z' }),
+      /explicit actor: human/,
+      '非 human 的 actor「' + actor + '」必须被拒绝，否则系统能自己复活 Ticket',
+    )
+  }
+  // 反向：actor 缺失也必须拒（不能默认放行）
+  assert.throws(() => resume(ended, { at: '2026-12-04T01:00:00Z' }), /explicit actor: human/,
+    'actor 缺失时必须拒绝，不能默认当成 human')
+  // 正向：human 可以
+  const back = resume(ended, { actor: 'human', at: '2026-12-04T01:00:00Z' })
+  assert.equal(back.status, 'open', 'human 可以复活')
+  assert.equal(back.resumeCount, 1, '要记录复活次数')
+})
+
+test('resume：非 ended 状态不能被 resume（终态不可越级）', async () => {
+  const { create, end, resume } = await import('../lib/rooms/ticket-state.js')
+  const base = create({ id: 't2', source: 'github', threadKey: 'o/r#2', title: 'y' })
+  assert.throws(() => resume(base, { actor: 'human', at: '2026-12-04T01:00:00Z' }),
+    /ended status is required/, '只有 ended 能 resume')
+  const ended = end(base, { actor: 'human', at: '2026-12-04T00:00:00Z', reason: 'done' })
+  const back = resume(ended, { actor: 'human', at: '2026-12-04T01:00:00Z' })
+  // 复活后再 resume 应该又要求 ended —— 不能连续走两次
+  assert.throws(() => resume(back, { actor: 'human', at: '2026-12-04T02:00:00Z' }),
+    /ended status is required/, '已复活的 Ticket 不能再次 resume')
+})
