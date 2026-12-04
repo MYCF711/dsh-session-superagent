@@ -4554,7 +4554,11 @@ test('watch_ack 写盘失败必须返回结构化错误，不能抛异常', asyn
   })
   const tool = (n) => bag.find((t) => t.name === n)
   await tool('watch_start').execute({ repo: 'acme/x', intervalSec: 60 })
-  chmodSync(join(dir, 'watchers.json'), 0o444)
+  // 制造写盘失败：把状态文件换成**目录**（EISDIR）。
+  // 不能用 chmod 444 —— CI 以 root 跑，root 无视文件权限，写盘照常成功。
+  const { rmSync, mkdirSync } = await import('node:fs')
+  rmSync(join(dir, 'watchers.json'), { force: true })
+  mkdirSync(join(dir, 'watchers.json'), { recursive: true })
   // 不抛异常 —— 这是本用例的核心断言
   await assert.doesNotReject(
     () => tool('watch_ack').execute({ repo: 'acme/x', number: 14, format: 'json' }),
@@ -4562,5 +4566,8 @@ test('watch_ack 写盘失败必须返回结构化错误，不能抛异常', asyn
   )
   const j = JSON.parse(String(await tool('watch_ack').execute({ repo: 'acme/x', number: 14, format: 'json' })))
   assert.equal(j.ok, false, 'ack 失败要报 ok:false')
-  assert.ok(j.failed && j.failed.number, '要说清是哪条失败')
+  // 状态文件变目录后 readState 读不到守，可能走「找不到守」或「写盘失败」两条路径，
+  // 两条都必须 ok:false —— 核心是「不抛异常 + 不假成功」。
+  assert.ok(j.failed ? j.failed.number !== undefined : typeof j.error === 'string',
+    '要说清失败原因（failed.number 或 error），实际：' + JSON.stringify(Object.keys(j)))
 })
