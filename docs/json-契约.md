@@ -228,6 +228,7 @@
 | `schemaVersion` | 稳定 |
 | `count` | 稳定 |
 | `entries` | 稳定 |
+| `decisionStats` | 可选 |
 
 **`entries`**
 
