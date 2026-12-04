@@ -3897,3 +3897,20 @@ test('状态写锁：活进程持有的锁不能被抢', async () => {
   const merged = mod.__test.writeState({ watchers: { y: { repo: 'c/d' } } })
   assert.ok(merged && merged.writeError, '活进程的锁必须挡住我们，并如实报告失败')
 })
+
+// ── 收件箱超限截断：排序必须按时间戳，不能按字符串（双盲 C 组 Low）────
+// 全仓 `at` 都是 toISOString() 生成，字符串序恰好等于时间序，平时不出事。
+// 但带偏移的时间 `2026-12-02T23:00:00-05:00` 比 `2026-12-03T00:00:00Z` 更**新**，
+// 字符串比较却更**小** —— 排序反了就会把「更新的」当最旧丢掉。
+test('pushUnrouted：超限丢最旧时按时间戳判，带时区偏移也不丢错', async () => {
+  const { pushUnrouted } = await import('../lib/watch.js')
+  // A 字符串序更大（'...03T01' > '...02T23'），但**时间上更早**（UTC 20:00 < 23:00）。
+  // 用字符串排序会把 A 排到最后 → 截断到 1 条时留下更旧的 A，丢掉了更新的 B。
+  const earlier = { at: '2026-12-03T01:00:00+05:00', subject: 'A', reason: 'unrouted' }
+  const later = { at: '2026-12-02T23:00:00Z', subject: 'B', reason: 'unrouted' }
+  assert.ok(Date.parse(later.at) > Date.parse(earlier.at), '前提：时间上 B 更晚')
+  // 上限设 1：必须留下更新的 B
+  const kept = pushUnrouted(pushUnrouted([], earlier), later, 1)
+  assert.equal(kept.length, 1)
+  assert.equal(kept[0].subject, 'B', '超限应丢更旧的 A、留下 B，实际留下：' + kept[0].subject)
+})
