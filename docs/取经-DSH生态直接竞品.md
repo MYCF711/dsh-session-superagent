@@ -239,3 +239,96 @@
 | 把 `observe` 设为默认 | 改变所有现有用户行为 | 有代价，需拍板 |
 | 加执行工具做成「包工头」 | 误判代价升级 | 有代价，需拍板 |
 | 成本观测与硬熔断（6.2） | 需要 token 用量数据源 | 有代价，需拍板 |
+
+---
+
+## 八、补充：dori-superagent（280 star，生态内最高）读完了
+
+上一节记它「仍然没读」。这轮读完了。
+
+### 8.1 它最重要的设计：**No "done" without proof**
+
+> *"A lane claims done with evidence, and the claim is **checked against live state**:
+> the PR is merged, the issue is closed, the version is on npm, the command passes,
+> the URL answers. A claim that doesn't hold goes back **as not done within 5 minutes**,
+> and a lane with un**pushed work can't close."*
+
+**核心：声称完成必须带证据，而且证据要对照实时状态核验。** 核验不过就自动打回。
+
+支持五种证据类型：PR 已合并 / issue 已关闭 / 版本已在 npm / 命令通过 / URL 有响应。
+
+**对照我们**：`watch_ack` 打「已处理」标签时**不做任何核验** —— 谁调都能打。
+`note` 参数只是记录一句话，不是证据。
+
+**这是真实差距，但加验证有代价**（见 8.3，不擅自做）。
+
+### 8.2 另外三条值得记的
+
+#### ① 一个 job 的 status 是**一条原地编辑的消息**
+
+> *"while a job runs its status is **one message that he edits in place**, with a short
+> progress note every 15 minutes and at each milestone."*
+
+不是每次进展都发新消息，而是**改同一条**。这样频道里不会刷屏。
+
+**对照我们**：我们的回执是工具返回值 + 面板状态，**没有「原地更新的那条消息」**概念。
+如果要做到，需要一个可编辑的消息载体 —— 有代价。
+
+#### ② 宿主守卫：资源越线就挡住新启动
+
+> *"A host guard holds new launches when memory, disk or **the pane count** cross its line."*
+
+按内存 / 磁盘 / **面板数量**三个维度挡新任务。
+
+**对照我们**：没有资源维度的守卫。我们的 `sessionMaxWakes` 是频率限制，不是资源限制。
+**这条有代价**（要采样内存磁盘），不做。
+
+#### ③ 只有 merge 才 ping 人，lane 和 duty loop 从不说话
+
+> *"Only the merge gets a ping. The lead is the only session that talks to you."*
+
+**层级发言权**：只有 lead 能对人说话，执行层永不直接打扰人。
+
+**对照我们**：我们的 worker 会话是通过 Outbox 外发评论的 —— **它们会直接对外说话**。
+这是一个**本质区别**：我们允许执行层发声，它禁止。
+
+按官方原型哲学「It speaks only when a person must act」看，**它的做法更严格**。
+但我们的场景是「替用户回复 issue」，回复本身就是工作产物，禁止发声等于没法干活。
+**所以这条不适用，不是缺陷。**
+
+### 8.3 为什么 `watch_ack` 的核验我**不**擅自加
+
+| 维度 | 判断 |
+|---|---|
+| 谁付什么代价 | 用户点「已处理」时，如果机器认为「PR 还没合并」就拒绝打标 —— **人明确的决定被机器推翻** |
+| 现有场景 | ack 的语义是「我看过了，别再叫我」，**不是**「这项工作完成了」。两者不是一回事 |
+| 反例 | 有一条 issue 用户判断「不修」，这个决定没有任何「实时状态」可核验 —— 加了核验反而挡住正常用法 |
+
+**结论：`watch_ack` 的 ack 语义 ≠ dori 的 done 语义。** dori 的 lane 是「声称代码工作完成」，
+我们的 ack 是「这个条目我看过了」。**把核验强加到 ack 上是错的。**
+
+如果将来要做「带证据的完成」，应该是一个**独立的完成动作**（比如给 Ticket 加 `report: ready` 时
+附带可核验证据），而不是污染 ack。**这需要单独设计，属于新功能，不在本轮范围。**
+
+### 8.4 它还有一条与我们完全不同的
+
+它跑在 **herdr**（终端运行时）+ **omo**（70.8k star 的 coding agent）上，
+约 4,600 行 TypeScript，**零运行时依赖**。
+
+**这印证了 2.2 那条**：`teamlead` 也是「内核可脱离宿主」。**生态里两个头部项目都在做
+「宿主无关内核」** —— 这是个趋势，但我们深度绑定 DSH 是**有意的取舍**（换来的是零适配成本、
+能用宿主全部服务）。记方向，不跟。
+
+---
+
+## 九、四个竞品读完后的一句话总结
+
+| 项目 | 它最值得我们记的一条 | 我们做了什么 |
+|---|---|---|
+| dsh-windows-superagent | Source→Eval→Ticket→Executor→Report 同构 | 确认方向正确，无需改 |
+| teamlead | 一句话 → 拆任务线 → 子 agent → 合并 | **不做**（需加执行工具，有代价） |
+| dsh-chief | 宿主版本三档兼容 | **已做**（2.0.74） |
+| dori-superagent | No done without proof | **不做**（ack 语义不同，需独立设计） |
+
+**四个里只落地了一条**，其余三条都写了「为什么不做」。这不是偷懒 ——
+按铁律 13，能指名代价的必须先问；指不出的才直接做。
