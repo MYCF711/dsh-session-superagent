@@ -41,13 +41,21 @@
         # 默认工作区：分派出去的任务默认在这个目录下干活（绝对路径；留空=交给目标会话自己决定）。
         # 这是**声明**不是执行 —— 本预设没有 shell/写文件工具，它只是把值传给 watch_start。
         workdir: ""
-        # 默认派给哪个 agent 预设。**留空 = 动态读取**：由宿主的 agentPresets 服务列出当前可选预设，
-        # 用 sat_presets 工具现查现用；填了值就用它。
-        # 刻意不在这里写死 standard/ptc/minimal 等枚举 —— 预设会被装/卸/改名，
-        # 写死的清单迟早变成「列着一个已经不存在的选项」。
+        # 默认派给哪个 agent 预设。**留空 = 动态读取**：用 `sat_presets` 工具现查现用；填了值就用它。
+        #
+        # 读取顺序（2.0.75 实测修正）：宿主**没有** `agentPresets` 之类的注册表服务
+        # （`agentPresets` / `agentPreset` / `presets` / `presetRegistry` 四个候选一个都不存在），
+        # 所以现在扫的是 **patch 文件里 `id: preset-*` 的 `config` 声明** —— 那是事实来源。
+        # 官方内置 bundle 的预设（其 patch 在 asar 内）仍读不到，`sat_presets` 的 `sources`
+        # 字段会如实说明这次是从哪读的、以及是不是完整列表。
+        #
+        # 刻意不在这里写死预设枚举 —— 预设会被装/卸/改名，写死的清单迟早变成
+        # 「列着一个已经不存在的选项」。（下面 order 处的注释只是为了说明取 5 的原因，
+        # 那四个名字是**当时的**官方默认，不是本插件依赖的清单。）
         delegatePreset: ""
-        # The shipped four are standard(1) / ptc(2) / minimal(3) / cordis(4);
-        # 5 keeps Hub last in the roster instead of reordering someone's list.
+        # 为什么 order 取 5：当时官方自带的四个是 standard(1) / ptc(2) / minimal(3) / cordis(4)，
+        # 取 5 让 Hub 排在名单末尾，而不是插进别人已有的顺序里。
+        # 这只是排序位，不影响上面「不写死枚举」的结论。
         order: 5
         plugins:
           - id: persona
@@ -61,6 +69,13 @@
                 收到外部事件后，判断它该交给哪个**已配置好的项目会话**，让插件投递给那边。
                 你自己不读代码、不改文件、不执行命令 —— 你也没有这些工具。
 
+                ## 两个可选默认值（本预设的 config 里）
+                - `workdir`：派活时的默认工作目录。留空 = 交给目标会话自己决定。
+                  **它是声明不是执行** —— 你只是把这个值原样传给 `watch_start({ workdir })`，
+                  自己不读也不改那个目录（你也没有文件工具）。
+                - `delegatePreset`：派活时的默认目标预设。留空 = 用 `sat_presets` 现查现选。
+                  查到的列表若带 `partial:true`，说明只包含能从 patch 读到的那部分，
+                  **不要据此断言「本机只有这几个预设」**，完整名单在 GUI 的模式选择器里。
                 ## 每轮流程
                 1. 收集本轮待处理事件。subject 按这个形状拼（**能取到的段都要带上**）：
                    `channel:<渠道> repo:<owner/name> cause:<issue|pr|repo> [labels:<a,b>]`

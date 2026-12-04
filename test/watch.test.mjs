@@ -3824,19 +3824,49 @@ test('isUnsafePattern：? 必须算量词，(a|a?)+ 这类不能放过', () => {
   }
 })
 
-// ── {n} 固定次数是安全的（实测，不是猜）──────────────────────────
-// C 组建议 n>=3 也拒。我按实测否掉了：
-//   (ab+){3} / (x+){4}y / (x+){10}y / (a+){5} 对 2000 字符输入全部 0ms
-//   对照 (a+)+b 同样输入 786ms
-// 固定次数没有「回溯路径数指数增长」的机制，重复 10 次也只是线性乘常数。
-test('isUnsafePattern：{n} 固定次数不能误伤（实测 2000 字符均 0ms）', () => {
+// ── {n} 有界重复：我 2.0.71 的判断是错的，2.0.76 按正确测法重标定 ──────
+//
+// 2.0.71 我写的是「{n} 固定次数一律安全」，证据是「(x+){4}y 对 2000 字符输入 0ms」。
+// **那个证据是假的** —— 它用的是**命中**输入。ReDoS 的判据是**不命中**的输入：
+// 回溯要穷举所有切分方式才能确认失败，乘数效应全在这条路径上。
+//
+// 正确测法下的实测（双盲核心组 2026-12-04）：
+//   (x+){2}y        27ms@200      安全
+//   (x+){3}y      1123ms@200      危险
+//   (x+){4}y     49035ms@200      危险 —— 我当初测成 0ms 的就是这条
+//   (\d+){2,6}z 81114ms@400      危险
+//   ([a-z]+){4}! 51444ms@200      危险
+//   (x+){0,30}b  87218ms@200      极危险
+//   (ab+){3}         0ms@200      安全（组内 a 锚定了起点）
+//   (\d+){2}z       27ms@200      安全（上界 2）
+test('isUnsafePattern：{n} 有界重复按实测拦危险、放安全', () => {
+  // 必须拦：全部用不命中输入实测过
   for (const pat of [
-    '(\\d+){2}', '([a-z]+){2}', '(ab+){3}', '(x+){4}y', '(x+){10}y', '(a+){5}', '(a+){1,2}b',
+    '(x+){3}y', '(x+){4}y', '(x+){0,30}b', '(a+){3}z',
+    '(\\d+){4}z', '(\\d+){2,6}z', '([a-z]+){4}!',
   ]) {
-    assert.equal(isUnsafePattern(pat), null, '安全写法被误伤：' + pat)
+    assert.ok(isUnsafePattern(pat), '危险形态必须拦：' + pat)
   }
-  // 但 {n,} 上界无穷时必须拒绝
+  // 必须放：实测 0–30ms
+  for (const pat of [
+    '(x+){2}y', '(\\d+){2}z', '(ab+){3}', '(a+){1,2}b',
+  ]) {
+    assert.equal(isUnsafePattern(pat), null, '安全形态被误伤：' + pat)
+  }
+  // {n,} 上界无穷，必须拒绝
   assert.ok(isUnsafePattern('(a+){2,}b'), '{n,} 是无界重复，必须拒绝')
+})
+
+// ── 组形态标定：裸量词 vs 有锚点（同样是实测，不是猜）──────────────
+// 分界：组内容**整个**就是一个「原子+量词」（既以裸量词开头、又以量词收尾）时，
+// 每次外层重复都要重新枚举所有切分点 → 幂次级回溯。
+// 组内只要还有别的字符（ab+ 的 a、[A-Z]+-\d+ 的连字符）就有锚点，能快速失败。
+test('isUnsafePattern：有锚点的分组不能误伤（实测均 0ms）', () => {
+  for (const pat of [
+    '(?:#\\d+)+', '^(?:[A-Z]+-\\d+ )+', '(?:[^\\s]+ ){2,}', '(ab+){3}',
+  ]) {
+    assert.equal(isUnsafePattern(pat), null, '有锚点的安全写法被误伤：' + pat)
+  }
 })
 
 // ── filters.assignee / item.labels 异形不能打断轮询 ──────────────
@@ -3913,4 +3943,25 @@ test('pushUnrouted：超限丢最旧时按时间戳判，带时区偏移也不�
   const kept = pushUnrouted(pushUnrouted([], earlier), later, 1)
   assert.equal(kept.length, 1)
   assert.equal(kept[0].subject, 'B', '超限应丢更旧的 A、留下 B，实际留下：' + kept[0].subject)
+})
+
+// ── 谎报三连（双盲核心组 2026-12-04 全部实测打穿）──────────────────
+// 共同点：**「盘上有东西」被当成「我这条进去了」**。
+// 空收件箱时判据恰好正确，而空收件箱是最罕见的状态 —— 一有历史条目就开始说谎。
+test('pushUnroutedDedup：去重分支必须按时间丢最旧，不能按位置切头部', async () => {
+  const { pushUnroutedDedup, pushUnrouted } = await import('../lib/watch.js')
+  const T = Date.parse('2026-12-01T00:00:00Z')
+  const at = (sec) => new Date(T + sec * 1000).toISOString()
+  // 最新那条在位置 0 —— 这是 mergeUnrouted 产物的典型顺序（盘上在前）
+  const base = [{ subject: 'NEWEST', reason: 'unrouted', at: at(9999) }]
+  for (let i = 1; i < 60; i += 1) base.push({ subject: 'old' + i, reason: 'unrouted', at: at(1000 - i) })
+  const a = pushUnroutedDedup(base, { subject: 'old30', reason: 'unrouted', at: at(10000) })
+  const b = pushUnrouted(base, { subject: 'BRAND_NEW', reason: 'unrouted', at: at(10000) })
+  const droppedA = base.filter((r) => !a.includes(r)).map((r) => r.subject)
+  const droppedB = base.filter((r) => !b.includes(r)).map((r) => r.subject)
+  assert.equal(droppedA.includes('NEWEST'), false, '去重分支不能丢掉最新的条目，实际丢了：' + droppedA.slice(0, 5).join(','))
+  assert.equal(droppedB.includes('NEWEST'), false, '新条目分支也不能丢最新')
+  // 两个分支丢的条数必须一致（同一判据）
+  assert.equal(droppedA.length, droppedB.length,
+    'dedup 与 push 应丢同样多条：' + droppedA.length + ' vs ' + droppedB.length)
 })

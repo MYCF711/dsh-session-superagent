@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.75'
+    const CLIENT_VERSION = '2.0.76'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -5659,7 +5659,7 @@ window.__ModuleLoader__.load({
         unrouted.count > 0
           ? h('div', { className: 'dt-banner', role: 'status', 'aria-atomic': 'true' },
             h('p', null, '有 ' + unrouted.count + ' 条未路由：它们有动静但没命中任何规则，还没派出去。'
-              + '（不会丢——留在收件箱里，补好规则后会重新判定）'),
+              + '（已留在收件箱里；补好规则后**不会自动重新判定**，要处理请在收件箱里选它重新路由）'),
             unrouted.recent.length > 0
               ? h('p', null, '最近：' + unrouted.recent.slice(-3).map((row) => {
                 const subject = String((row && row.subject) || '（无 subject）')

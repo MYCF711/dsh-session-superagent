@@ -572,3 +572,37 @@ test('sat_presets：能从 patch 文件真正列出预设，且不把插件名�
       '不能把插件包名当预设名：' + p.id + ' → ' + p.name)
   }
 })
+
+// ── B1：patch 来源必须标 partial，不能伪装成完整列表（双盲契约组抓的）────
+// 官方内置 bundle 的预设（preset-cordis / preset-minimal / preset-ptc）其 patch 在 asar 内，
+// 文件系统读不到。所以 patch 来源天然有缺口。
+// 原来这一档返回 ok:true 且没 partial —— 模型会得出「本机只有 2 个预设」的错误结论。
+test('sat_presets：patch 来源必须标 partial:true 并说明缺口', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  process.env.DSH_SUPERAGENT_STATE = tempDir('sat-partial-')
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  delete process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS
+  const mod = await import('../lib/index.js?sat-partial=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    agents: { currentInitiator: () => ({ id: 's1' }), get: () => undefined },
+    get: () => undefined,
+    effect: (fn) => fn(), inject: () => {},
+  })
+  const tool = bag.find((t) => t.name === 'sat_presets')
+  const out = JSON.parse(await tool.execute({ format: 'json' }))
+  // 走 patch 来源时必须明确不完整
+  if (out.ok && Array.isArray(out.sources) && out.sources.some((x) => String(x).startsWith('patch:'))) {
+    assert.equal(out.partial, true, 'patch 来源必须标 partial:true，否则模型会以为这是完整名单')
+    assert.ok(out.note, 'partial 时必须说明缺的是什么')
+    assert.ok(String(out.note).includes('asar'), 'note 要说清缺口原因：' + String(out.note).slice(0, 80))
+  }
+  // 文本输出也要警告
+  const text = String(await tool.execute({}))
+  if (out.partial) {
+    assert.ok(text.includes('不完整'), '文本也要明说不完整：' + text.slice(0, 120))
+  }
+})
