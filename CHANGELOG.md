@@ -2,6 +2,61 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.85] - 2026-12-04
+
+### Fixed：坏时间戳让陈旧项整条消失
+
+双盲 A 组 Medium。`scanStaleTickets` 原来这样取时间：
+
+```js
+const stamp = Date.parse(String(t.updatedAt || t.createdAt || ''))
+```
+
+`||` 只挡**空值**。`updatedAt: 'not-a-date'` 是非空真值，被判成「有值」，
+随后 `Date.parse` 得 `NaN`，整条记录被 `continue` 跳过。
+
+#### 实测差异
+
+| `updatedAt` | 结果 |
+|---|---|
+| `'not-a-date'`（非空但非法） | **整条不报** ❌ |
+| `''` / `null` / 缺失 | 正确回退 `createdAt`，报「300 分钟」 |
+
+**后果**：一个卡了 5 小时的 Ticket，只因为 `updatedAt` 字段被写坏，
+就在面板上完全不显示 —— 而这正是「陈旧扫描」要解决的问题本身。
+
+#### 修法
+
+判据从「有没有值」改成「能不能解析出时间」：
+
+```js
+const parseStamp = (v) => {
+  if (typeof v !== 'string' || !v) return NaN
+  const n = Date.parse(v)
+  return Number.isFinite(n) ? n : NaN
+}
+const stamp = Number.isFinite(parseStamp(t.updatedAt))
+  ? parseStamp(t.updatedAt)
+  : parseStamp(t.createdAt)
+```
+
+**坏字段只该让它退回到下一个可用来源，不该让整条记录消失。**
+
+两个都不可用时不报 —— 没有可用龄期，不瞎猜。
+
+### 验证
+
+- 全量 **1509/1509**、fail 0（1508 → +1）
+- 7 个用例实测全对：坏值 / 空串 / null / 缺失 都回退并报出；两个都坏或都缺 → 不报
+- 注入验证：换回旧的 `||` 写法 → 测试立刻变红并精确报出 `updatedAt="not-a-date" 时应回退 createdAt 并报出`；还原 → 转绿
+
+### 一点自我检查
+
+`||` 在 JS 里是「兜底默认值」的惯用法，我写的时候想的是「没给就用另一个」。
+但它兜的是**空值**，不是**坏值** —— 而坏值恰恰是更常见的情况（手改、旧版本、序列化问题）。
+
+同一个函数里我刚为 `unroutedKey` 修过 `||` → `??` 的问题，这次是 `||` 挡不住非法字符串。
+两处的教训是同一条：**nullish 与 falsy 与 parseable 是三件不同的事。**
 ## [2.0.84] - 2026-12-04
 
 ### Fixed：两处文档在给读者指错路
