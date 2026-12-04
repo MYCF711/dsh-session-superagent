@@ -4457,3 +4457,42 @@ test('resolveTarget：评估过但不命中的规则必须出现在 skipped 里'
     assert.equal('pattern' in item, false, 'skipped 不应回显 pattern 原文')
   }
 })
+
+// ── 护栏自身成为攻击面（双盲 A 组 2026-12-04 两个 Blocker）─────────────
+//
+// 上一轮把正则执行改成 vm 熔断，但**静态形态检查在熔断之前跑**，
+// 而它自己是 O(n²)：128KB pattern → 38 秒，期间 10ms 心跳 0 次。
+// 「防冻死的护栏自己成了冻死的原因」——这是同一个函数里第二次发生。
+test('isUnsafePattern：超长 pattern 必须被长度闸挡住，不能进 O(n²)', async () => {
+  const { isUnsafePattern, PATTERN_MAX } = await import('../lib/watch.js')
+  // 24 000 字节的嵌套括号：不加长度闸时约需 1.1 秒（O(n²) 切片）
+  const huge = '('.repeat(12000) + 'a' + ')'.repeat(12000)
+  const t0 = Date.now()
+  const r = isUnsafePattern(huge)
+  const ms = Date.now() - t0
+  assert.ok(r && r.reason === 'pattern-too-long', '超长必须报 pattern-too-long，实际：' + JSON.stringify(r))
+  assert.ok(ms < 50, '判定本身必须是常数时间，实际 ' + ms + 'ms')
+  assert.ok(huge.length > PATTERN_MAX, '测试输入必须真的超过上限')
+  // 正常规则照旧放行
+  assert.equal(isUnsafePattern('repo:acme/.*'), null, '正常规则不能被误伤')
+  assert.equal(isUnsafePattern('issue-\d+'), null, '正常规则不能被误伤')
+})
+
+test('resolveTarget：坏规则不能靠条数把总耗时乘出来', async () => {
+  const { resolveTarget, RULES_MAX, REGEX_BUDGET_MS } = await import('../lib/watch.js')
+  // 150 条「跑得动但每条都要烧满熔断」的规则：没有总预算时实测 38.3 秒
+  const many = Array.from({ length: 150 }, () => ({ kind: 'pattern', match: '(x+x+)+y', sessionId: 'nope' }))
+  const t0 = Date.now()
+  const r = resolveTarget({ subject: 'x'.repeat(60), rules: many, candidates: ['S1'] })
+  const ms = Date.now() - t0
+  assert.ok(ms < REGEX_BUDGET_MS * 3, '总耗时必须被预算钉住，实际 ' + ms + 'ms')
+  // 超预算的规则要标出来，不能静默跳过
+  const reasons = new Set(r.skipped.map((x) => x.reason))
+  assert.ok(reasons.has('budget-exhausted'), '超预算的规则必须留痕，实际：' + JSON.stringify([...reasons]))
+
+  // 条数上限：超过就直接拒绝并说清楚
+  const tooMany = Array.from({ length: RULES_MAX + 1 }, () => ({ kind: 'pattern', match: 'a', sessionId: 'S1' }))
+  const r2 = resolveTarget({ subject: 'a', rules: tooMany, candidates: ['S1'] })
+  assert.equal(r2.reason, 'too-many-rules', '超条数必须整批拒绝')
+  assert.ok(typeof r2.whyText === 'string' && r2.whyText.length > 0, '要给人能读的说明')
+})
