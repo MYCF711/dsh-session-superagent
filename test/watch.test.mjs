@@ -3809,3 +3809,46 @@ test('状态写锁：活锁时必须快速失败并如实报告，不能冻结�
   assert.ok(String(merged.writeError.message).includes('lock timed out'),
     '错误信息要说清是锁超时：' + String(merged.writeError.message))
 })
+
+// ── C 组打穿点：`?` 没被算作量词 ──────────────────────────────
+// 上一轮修好「多包一层括号」，这一轮又被「换个量词形态」打穿 —— **同一个失败模式**：
+// 判据只枚举了一部分形态。
+//
+// `(a|a?)+b` 走真实 hub_route 实测阻塞 17775ms、期间 10ms 心跳 0 次。
+test('isUnsafePattern：? 必须算量词，(a|a?)+ 这类不能放过', () => {
+  for (const pat of [
+    '(a|a?)+b', '(?:a|a?)+b', '(a?|a)+b',
+    '(a|aa)+b',   // 一个分支是另一个的前缀，同样指数回溯
+  ]) {
+    assert.ok(isUnsafePattern(pat), '必须拒绝但放过了：' + pat)
+  }
+})
+
+// ── {n} 固定次数是安全的（实测，不是猜）──────────────────────────
+// C 组建议 n>=3 也拒。我按实测否掉了：
+//   (ab+){3} / (x+){4}y / (x+){10}y / (a+){5} 对 2000 字符输入全部 0ms
+//   对照 (a+)+b 同样输入 786ms
+// 固定次数没有「回溯路径数指数增长」的机制，重复 10 次也只是线性乘常数。
+test('isUnsafePattern：{n} 固定次数不能误伤（实测 2000 字符均 0ms）', () => {
+  for (const pat of [
+    '(\\d+){2}', '([a-z]+){2}', '(ab+){3}', '(x+){4}y', '(x+){10}y', '(a+){5}', '(a+){1,2}b',
+  ]) {
+    assert.equal(isUnsafePattern(pat), null, '安全写法被误伤：' + pat)
+  }
+  // 但 {n,} 上界无穷时必须拒绝
+  assert.ok(isUnsafePattern('(a+){2,}b'), '{n,} 是无界重复，必须拒绝')
+})
+
+// ── filters.assignee / item.labels 异形不能打断轮询 ──────────────
+// C 组实测：assignee: 42 → TypeError: f.assignee.toLowerCase is not a function，
+// 整轮轮询中断；item.labels 被 API 返回成字符串同样炸。
+test('filterReason：assignee 与 item.labels 异形也不能抛', () => {
+  const base = { number: 1, user: { login: 'a', type: 'User' }, state: 'open', labels: [], assignees: [{ login: 'bob' }] }
+  // assignee 是数字
+  assert.doesNotThrow(() => filterReason(base, { ...DEFAULT_FILTERS, onlyAssigned: true, assignee: 42 }))
+  // item.labels 是字符串
+  assert.doesNotThrow(() => filterReason({ ...base, labels: 'p1' }, { ...DEFAULT_FILTERS }))
+  // 正常语义不受影响
+  assert.equal(filterReason(base, { ...DEFAULT_FILTERS, onlyAssigned: true, assignee: 'bob' }), null)
+  assert.equal(filterReason(base, { ...DEFAULT_FILTERS, onlyAssigned: true, assignee: 'carol' }), '未指派给 @carol')
+})
