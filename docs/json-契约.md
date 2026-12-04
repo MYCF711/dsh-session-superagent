@@ -1,6 +1,8 @@
 # JSON 契约（由 `scripts/render-contract.mjs` 生成，不要手改）
 
-所有工具都支持 `format: 'json'`，返回带 `schemaVersion` 的对象（当前 `1`）。
+**除 `repo_here` 与 `github` 外的工具**都支持 `format: 'json'`，返回带 `schemaVersion` 的对象（当前 `1`）。
+
+这两个例外是**给人读的原始文本**，不是 JSON：它们既没有 `format` 参数，输出末尾还会追加一行 `[exit code: N]` —— 直接 `JSON.parse` 会报 `Unexpected non-whitespace character after JSON`。要结构化数据请直接用 `gh api`。
 
 **稳定性**：`稳定` = 不会无故改名或删除；`实验` = 可能变化，请容忍缺失；`可选` = 只在特定状态出现，出现时名称固定。
 

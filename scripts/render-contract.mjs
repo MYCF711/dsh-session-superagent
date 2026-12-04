@@ -19,7 +19,12 @@ function render() {
   const lines = []
   lines.push('# JSON 契约（由 `scripts/render-contract.mjs` 生成，不要手改）')
   lines.push('')
-  lines.push('所有工具都支持 `format: \'json\'`，返回带 `schemaVersion` 的对象（当前 `1`）。')
+  // 不能说「所有工具」—— repo_here 与 github 压根没有 format 参数，
+  // 而且输出末尾会追加 [exit code: N]，拿它 JSON.parse 必然失败（双盲 B 组实测）。
+  // 这份文档是 AGENTS.md 指向的字段稳定性依据，按它写适配层的人会踩。
+  lines.push("**除 `repo_here` 与 `github` 外的工具**都支持 `format: 'json'`，返回带 `schemaVersion` 的对象（当前 `1`）。")
+  lines.push("")
+  lines.push("这两个例外是**给人读的原始文本**，不是 JSON：它们既没有 `format` 参数，输出末尾还会追加一行 `[exit code: N]` —— 直接 `JSON.parse` 会报 `Unexpected non-whitespace character after JSON`。要结构化数据请直接用 `gh api`。")
   lines.push('')
   lines.push('**稳定性**：`稳定` = 不会无故改名或删除；`实验` = 可能变化，请容忍缺失；`可选` = 只在特定状态出现，出现时名称固定。')
   lines.push('')
