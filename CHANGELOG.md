@@ -2,6 +2,67 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.83] - 2026-12-04
+
+### Fixed：三条「同一份输入，只有它炸」的健壮性缺口
+
+都是双盲报告里的中低级项，但共同特征是**不一致** —— 同一个仓库里别处都做对了，
+只有某一条路径没跟上。
+
+---
+
+#### ① [Medium] `watch_ack` 对缺 `provider` 的老状态抛未捕获异常
+
+老版本写出的状态文件（或手改删了 `provider` 字段）下：
+
+| 工具 | 结果 |
+|---|---|
+| `watch_status` | OK |
+| `watch_ack` | **THROW: `provider not registered: unknown`** |
+| `watch_trace` | OK |
+| `watch_stop` | OK |
+
+**同一份输入，只有它炸。** 根因是同文件其它 6 处都写了 `entry.provider || 'github'`，
+唯独 ack 这条（和 outbox ack）用的是裸 `entry.provider` —— 空 key 让 `SourceRegistry.get` 直接 `throw`。
+
+大小写也会炸：`provider: 'Gitee'` → `not registered: Gitee`。
+
+**修**：两处统一成 `String(entry.provider || 'github').toLowerCase()`，
+并在常量区加一条注释，避免以后又有人裸用。
+
+#### ② [Low] `hub_inbox` 读路径不夹 50，与工具描述不符
+
+描述写「keeps at most 50, and adding a 51st evicts the oldest」，但**读路径原样返回整份列表**。
+一旦状态文件被手改、或旧版本写入过超限数据，面板就会看到比 50 更多的条目，
+而写入侧仍按 50 截断 —— 两边口径不一致。
+
+实测：盘上 60 条，`hub_inbox` 读到 60 条。**修**：读路径按 `UNROUTED_MAX` 截断，保留最新那批。
+
+#### ③ [Low] `watch_doctor` 接受非法 semver
+
+版本判定正则末尾没锚 `$`，于是 `0.2.2.1`、`0.2.2.x`、`0.2.2.2.2` 都会匹配到前缀 `0.2.2`
+并被当成合法版本 —— **版本号不是前缀匹配的游戏**。
+
+**修**：加 `$` 锚。9 个用例实测全对：
+
+```
+0.2.2 / v0.2.2 / 0.2.5 / 0.2.2-rc.1   → 在范围内
+0.2.2.1 / 0.2.2.x / 0.2.2.2.2 / 0.2 / bogus → 「无法解析」（不猜）
+```
+
+### 验证
+
+- 全量 **1507/1507**、fail 0（1505 → +2）
+- `watch_ack` 三种 provider 形态（缺 / `Gitee` / `github`）实测都不抛未捕获异常
+- `hub_inbox` 盘上 60 条 → 读到 50 条，保留 `s10…s59`
+- 版本判定 9/9 全对，非法版本一律「无法解析」而不是猜
+- 注入验证：把 provider 写法改回裸用 → 测试变红；还原 → 转绿
+
+### 一点自我检查
+
+这三条都是**「同一个文件里，相邻几行写法不一样」**。
+①尤其典型：`|| 'github'` 在同一个文件里写了六遍，第七处忘了。
+我改代码时看的是「这一处能不能工作」，而不是「这一处和旁边几处是否一致」。
 ## [2.0.82] - 2026-12-04
 
 ### Fixed：四条工具在写盘失败时照报「成功」
