@@ -4571,3 +4571,100 @@ test('watch_ack 写盘失败必须返回结构化错误，不能抛异常', asyn
   assert.ok(j.failed ? j.failed.number !== undefined : typeof j.error === 'string',
     '要说清失败原因（failed.number 或 error），实际：' + JSON.stringify(Object.keys(j)))
 })
+
+// ── A 组 Medium 四条（2026-12-04）──────────────────────────────────
+
+// M6：20 条上限分支直接 return 纯文本，忽略 format:json —— 消费方 JSON.parse 会炸。
+test('watch_start：达到上限且要求 json 时必须返回可解析的对象', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const dir = tempDir('cap-json-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?capjson=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const start = bag.find((t) => t.name === 'watch_start')
+  for (let i = 0; i < 20; i += 1) await start.execute({ repo: "acme/z" + i })
+  const raw = String(await start.execute({ repo: 'acme/overflow', format: 'json' }))
+  let parsed
+  assert.doesNotThrow(() => { parsed = JSON.parse(raw) },
+    'json 模式下上限分支必须可解析，实际：' + raw.slice(0, 60))
+  assert.equal(parsed.ok, false, '要报 ok:false')
+  assert.ok(parsed.error, '要带可读 error')
+})
+
+// M7：hub_route 的 recorded:false 无法区分「调用方要求不记」与「写盘失败」。
+test('hub_route：recordSkippedReason 要能区分不记的三种原因', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { rmSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('rec-reason-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?recreason=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const route = bag.find((t) => t.name === 'hub_route')
+  const call = async (a) => JSON.parse(String(await route.execute({ ...a, format: 'json' })))
+
+  // A：调用方明确不记 —— 正常语义
+  const a = await call({ subject: 'repo:c/1', rules: [], candidates: ['S1'], record: false })
+  assert.equal(a.recorded, false)
+  assert.equal(a.recordSkippedReason, 'caller-opted-out', '要求不记要能看出来')
+
+  // B：真写盘失败 —— 事件会丢，是故障
+  rmSync(join(dir, 'watchers.json'), { force: true })
+  mkdirSync(join(dir, 'watchers.json'), { recursive: true })
+  const b = await call({ subject: 'repo:c/2', rules: [], candidates: ['S1'] })
+  assert.equal(b.recorded, false)
+  assert.equal(b.recordSkippedReason, 'write-failed', '写盘失败必须能看出来（这时事件是真的丢了）')
+
+  // C：正常记录
+  rmSync(join(dir, 'watchers.json'), { force: true, recursive: true })
+  const c = await call({ subject: 'repo:c/3', rules: [], candidates: ['S1'] })
+  assert.equal(c.recorded, true, '正常路径要真的记上')
+})
+
+// M9：恢复一条暂停的守同样会新起定时器，必须计入 20 条上限。
+test('watch_start：恢复暂停的守不能绕过每会话上限', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('resume-cap-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?resumecap=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const start = bag.find((t) => t.name === 'watch_start')
+  const stop = bag.find((t) => t.name === 'watch_stop')
+  const running = () => {
+    const st = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+    return Object.values(st.watchers || {}).filter((w) => w && w.enabled !== false).length
+  }
+  for (let i = 0; i < 5; i += 1) await start.execute({ repo: "acme/r" + i })
+  for (let i = 0; i < 5; i += 1) await stop.execute({ repo: "acme/r" + i })
+  for (let i = 0; i < 20; i += 1) await start.execute({ repo: "acme/s" + i })
+  assert.equal(running(), 20, '前置条件：已经挂满 20 条在跑的')
+  const out = String(await start.execute({ repo: 'acme/r0', intervalSec: 60 }))
+  assert.ok(/最多/.test(out), '恢复也要被上限拦住，实际：' + out.slice(0, 80))
+  assert.equal(running(), 20, '不能变成 21')
+})

@@ -155,7 +155,8 @@
       "whyText": "optional",
       "pool": "optional",
       "skippedRules": "optional",
-      "droppedByCap": "optional"
+      "droppedByCap": "optional",
+      "recordSkippedReason": "optional"
     },
     "skipped": {
       "ruleId": "stable",
