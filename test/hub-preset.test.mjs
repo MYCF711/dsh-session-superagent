@@ -456,5 +456,46 @@ test('sat_presets：读不到注册表时返回 ok:false，不能伪装成空列
   const out = JSON.parse(await tool.execute({ format: 'json' }))
   assert.equal(out.ok, false, '读不到要明确 ok:false')
   assert.ok(out.reason, '要给出为什么读不到')
-  assert.deepEqual(out.presets, [], '确认没读到东西')
+  // 2.0.69 起语义细化：ok:false 仍表示「不是完整列表」，但 presets 里会给出
+  // 本插件自己确定知道的那一个（不再返回空数组假装什么都没有）。
+  assert.equal(out.partial, true, '要标明是部分结果')
+  assert.ok(out.presets.some((x) => x.id === 'superagent'), '自带预设是确定事实，必须给出')
+})
+
+// 2026-12-04 实测：在真实 DSH 宿主上 `agentPresets` / `agentPreset` / `presets` /
+// `presetRegistry` 四个候选**一个都没有** —— 也就是说 sat_presets 此前永远只回「拿不到」，
+// 而 README 写着「可以现查本机有哪些预设可选」，名不副实。
+//
+// 改成两级：宿主注册表（拿得到最全）+ 本插件自己声明的（一定知道）。
+// 仍然不编造：宿主没交出来的就是不知道，用 ok:false + partial:true 表达「这不是完整列表」。
+test('sat_presets：拿不到宿主注册表时，仍要给出自己确定知道的预设', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  process.env.DSH_SUPERAGENT_STATE = tempDir('sp-fallback-')
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?sp-fallback=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    // 一个什么预设服务都不给的 ctx：模拟真实宿主
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const tool = bag.find((t) => t.name === 'sat_presets')
+  assert.ok(tool, 'sat_presets 必须注册')
+  const out = JSON.parse(await tool.execute({ format: 'json' }))
+  assert.equal(out.ok, false, 'ok:false 表示「这不是完整列表」，不是「什么都没读到」')
+  assert.ok(out.reason, '要给出为什么读不到')
+  assert.equal(out.partial, true, '必须标明是部分结果')
+  // 自己声明的那一个必须给出
+  const own = out.presets.find((x) => x.id === 'superagent')
+  assert.ok(own, '本插件自带 superagent 预设是确定事实，必须列出来')
+  assert.equal(own.name, 'SuperAgent')
+  assert.equal(own.source, 'built-in')
+  // 不能编造宿主里可能存在的其它预设
+  for (const made of ['standard', 'ptc', 'minimal', 'cordis']) {
+    assert.equal(out.presets.some((x) => x.id === made), false,
+      '宿主没交出来的预设不能编造：' + made)
+  }
 })
