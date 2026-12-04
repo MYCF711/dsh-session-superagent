@@ -165,5 +165,6 @@ if (badCounts.length === 0) {
   for (const item of badCounts.slice(0, 12)) console.log('  ' + item)
 }
 
+
 // 字段名只提示：文档里的普通英文单词也会落到这里
 if (failed) process.exitCode = 1

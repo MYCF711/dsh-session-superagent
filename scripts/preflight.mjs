@@ -650,6 +650,44 @@ if (SKIP_MAINTENANCE) {
   record('维护一致性', res.status === 0, res.status === 0 ? '版本/tag/CHANGELOG/徽章 对齐' : '不一致：' + bad.join('；'))
 }
 
+// ⑧ 文档里写死的「N 项检查」必须与本次真实项数一致
+//
+// 同源问题：文档里的数字会腐烂。`docs/真机验证清单.md` 曾长期写
+// 「期望 9 项全 PASS」（实际 40 项）—— 照着它做的人会以为有 31 项没跑。
+//
+// 这一项必须放在**最后**：它要数的是「本次一共跑了多少项」，
+// 包括它自己（所以期望值是 rows.length + 1）。
+//
+// 注意：不能在 audit-docs-all 里做这件事 —— preflight 会调那个脚本，
+// 反过来调就成循环依赖（实测会让「全库文档一致」整项 FAIL）。
+{
+  // **两种口径都要认**：`--fast` 跳过若干项，全量不跳。文档里写哪个都行，
+  // 只要等于其中之一。只认当前这次的项数会让「换个 mode 跑就红」——那是噪音不是信号。
+  const here = rows.length + 1
+  const modes = new Set([here])
+  // 从 preflight-modes 文档里取另一个口径的项数（该文档由脚本生成，是权威）
+  try {
+    const modesText = readFileSync(join(ROOT, 'docs', 'preflight-modes.md'), 'utf8')
+    for (const m of modesText.matchAll(/(\d{2,3})\s*项/g)) modes.add(Number(m[1]))
+    // --fast 与全量差的只是被跳过的固定几项，两个口径都算合法
+    modes.add(here - 1)
+  } catch { /* 没有那份文档就只认当前口径 */ }
+  const docs = ['docs/真机验证清单.md', 'AGENTS.md', 'README.md']
+  const bad = []
+  for (const rel of docs) {
+    let text = ''
+    try { text = readFileSync(join(ROOT, rel), 'utf8') } catch { continue }
+    for (const m of text.matchAll(/(\d{1,3})\s*项检查?/g)) {
+      const n = Number(m[1])
+      if (!modes.has(n)) bad.push(rel + ' 写「' + n + ' 项」→ 合法值 ' + [...modes].sort((a, b) => a - b).join(' / '))
+    }
+  }
+  record('文档项数一致', bad.length === 0,
+    bad.length === 0
+      ? '文档里的项数与实际一致（' + [...modes].sort((a, b) => a - b).join(' / ') + ' 项）'
+      : bad.slice(0, 3).join('；'))
+}
+
 const failures = rows.filter((r) => !r.ok)
 // 最慢的 3 项：下次优化先从这里挑
 {
