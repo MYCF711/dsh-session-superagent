@@ -320,6 +320,58 @@
 | `nextAt` | 可选 |
 | `lastError` | 可选 |
 
+## watch_pr_start
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `ok` | 稳定 |
+| `repo` | 稳定 |
+| `provider` | 稳定 |
+| `sessionId` | 稳定 |
+| `id` | 稳定 |
+| `kind` | 稳定 |
+| `intervalSec` | 稳定 |
+| `seenComments` | 稳定 |
+| `updated` | 可选 |
+| `audit` | 可选 |
+| `adversarialAudit` | 可选 |
+| `auditMode` | 可选 |
+| `observe` | 可选 |
+| `activeHours` | 可选 |
+| `flags` | 可选 |
+| `repos` | 可选 |
+
+## watch_pr_stop
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `ok` | 稳定 |
+| `id` | 稳定 |
+| `repo` | 稳定 |
+
+## watch_pr_ack
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `ok` | 稳定 |
+| `id` | 稳定 |
+| `repo` | 稳定 |
+| `provider` | 稳定 |
+| `pr` | 稳定 |
+| `before` | 稳定 |
+| `seenCommentId` | 稳定 |
+| `moved` | 稳定 |
+| `error` | 可选 |
+
 ---
 
 新增字段必须登记在 `test/fixtures/contract-stability.json`，否则 `node --test` 会红；

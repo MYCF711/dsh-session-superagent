@@ -97,11 +97,36 @@ check(
     : dirty + ' 个文件已改，尚未 bump 版本：' + dirtyFiles.slice(0, 5).join(' / ') + (dirty > 5 ? ' …' : ''),
 )
 
+
+// ⑦ 文档里的「当前版本 / tag / npm」不能与 package.json 矛盾
+//
+// 双盲 B 组 2026-12-04 M9：MAINTENANCE.md 那一行曾写成
+//   「当前版本 | 2.0.99（已发布：tag v2.0.77 / Release v2.0.77 / npm latest=2.0.77）」
+// 同一行里两个版本并存，而且都不报错 —— 维护文档是「现在到哪一版」的唯一出处。
+{
+  const doc = 'MAINTENANCE.md'
+  try {
+    const text = readFileSync(doc, 'utf8')
+    const line = text.split('\n').find((l) => l.includes('当前版本')) || ''
+    // 这一行里出现的所有 x.y.z 都必须等于当前版本（v 前缀允许）
+    const seen = new Set([...line.matchAll(/v?(\d+\.\d+\.\d+)/g)].map((m) => m[1]))
+    const stale = [...seen].filter((v) => v !== version)
+    results.push({
+      name: '文档版本行',
+      ok: stale.length === 0,
+      detail: stale.length === 0
+        ? 'MAINTENANCE.md 的当前版本行只说 ' + version
+        : 'MAINTENANCE.md 那一行还提到 ' + stale.join(' / ') + '（当前是 ' + version + '）',
+    })
+  } catch {
+    results.push({ name: '文档版本行', ok: true, detail: '没有 MAINTENANCE.md，跳过' })
+  }
+}
 const failed = results.filter((r) => !r.ok)
 if (JSON_OUT) {
   console.log(JSON.stringify({ version, results }, null, 2))
 } else {
   for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + '  ' + r.detail)
-  console.log(failed.length ? '\n' + failed.length + ' 项不一致 —— 版本没真正发出去，用户拿不到新版' : '\n维护一致性：6 项通过')
+  console.log(failed.length ? '\n' + failed.length + ' 项不一致 —— 版本没真正发出去，用户拿不到新版' : '\n维护一致性：' + results.length + ' 项通过')
 }
 if (failed.length) process.exitCode = 1
