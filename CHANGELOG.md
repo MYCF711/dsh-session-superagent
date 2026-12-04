@@ -3,6 +3,66 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.102] - 2026-12-05
+
+### 验证：主线②「动态读取预设，拿不到就明说，绝不编造」已成立
+
+这一版**没有改产品行为**，只补了一条独立用例，把主线②的承诺锁进门禁。
+
+#### 实测两条路径
+
+**A. 全都读不到**（宿主无 `agentPresets` 等服务、patch 也读不到）：
+
+```json
+{
+  "ok": false,
+  "partial": true,
+  "reason": "宿主没有暴露可读的预设注册表（试过 agentPresets / agentPreset / presets / presetRegistry），patch 里也没找到声明（）",
+  "presets": [{ "id": "superagent", "name": "SuperAgent", "source": "built-in" }]
+}
+```
+
+三个诚实点：`ok:false` 不假装成功、`reason` 点名试过哪四个服务、`presets` 只列自带那一个且标 `source:built-in`。
+
+**B. 读得到**（真实 `DSH_HOME`）：
+
+```
+superagent | SuperAgent | patch:self
+standard   | (空)       | patch:home
+```
+
+`standard` 的显示名为空 —— 因为宿主 home 的 patch 里 `- id: preset-standard` 只声明了 `config.id` / `config.order`，**没有 `config.name`**。
+
+#### 一个被我自己推翻的「改进」
+
+我一开始给它加了「显示名缺失时用 id 兜底」，改完测试立刻红了：
+
+```
+✖ sat_presets：缺显示名时必须显式标注，不能只留空字符串
+  AssertionError: name 仍是空（不编造）
+```
+
+原来这是**刻意的设计决策**：不拿 id 冒充显示名，只加 `hasName: false` 标注，文本回执里把没有名字的列成 `unnamed` 列表。
+
+我那条「改进」违反的正是主线②自己的规则 —— **id 不是显示名，顶上去就是编造**。已撤销。
+
+（顺带确认 `client.js` 并不渲染预设列表，所以面板没有空白行的缺口；`sat_presets` 是给模型用的工具。）
+
+### 新增
+
+`test/sat-presets.test.mjs`：断言「全都读不到」时 `ok:false`、`partial:true`、`reason` 点名试过的服务、`presets` 只有自带那一个且标 `built-in`。
+
+注入验证：把 `ok:false` 改成 `ok:true`（假装成功）→ 变红并报「读不到就要报 ok:false，不能假装成功」；还原 → 转绿。
+
+### 验证
+
+- 全量 **1530/1530**、fail 0（1529 → +1）
+- 注入验证双向通过
+
+### 记一条给自己的
+
+这轮真正的产出是**一条被推翻的改动**。我照着「空名字不好看」的直觉去改，而仓库里早有一条用例写着「不编造」。
+**改之前先看有没有用例在守这件事** —— 有的话，先读它的理由，而不是先改代码。
 ## [2.0.101] - 2026-12-05
 
 ### Fixed：B 组最后两条 Low —— 至此 B 组 14 条全部清零
