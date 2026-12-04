@@ -3,6 +3,63 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.103] - 2026-12-05
+
+### 调研：同类产品怎么让用户敢开「自动派活」
+
+`web_search` 本轮仍返回 `HTTP 401：api key ****gpie is invalid`，改用 GitHub 仓库搜索
+（`github` 工具 `search/repositories`）做了替代检索，读到三个同构产品：
+
+| 产品 | 形态 | 关键做法 |
+|---|---|---|
+| [HiSeax/dsh-windows-superagent](https://github.com/HiSeax/dsh-windows-superagent)（142 ★，DSH 插件） | Source → Eval → Ticket → Executor → Report | `accept` **三档**：`off` / `observe`（默认，只记 would-accept）/ `auto` |
+| [memurcie/superagent-orchestration](https://github.com/memurcie/superagent-orchestration) | 非编码 Router + 隔离 Git worktree | 与我们的 Hub 同构：Router 不干活，只决定谁干 |
+| [TengkuAchmad/superagents](https://github.com/TengkuAchmad/superagents) | Orchestrator / Planner / Executor / Oracle / Memory / Logger | 每层职责单一，有独立 Logger 落审计 |
+
+**共同点**：「决定」与「执行」分离（我们也是），且都在「决定」层留了**只记不做**的一档。
+
+### 逐条过铁律 13（能指名代价的必须先问）
+
+**① 累计试跑视图 —— 有代价，先不做**
+
+现状缺口是真的：`hub_route` 每次调用都返回判定，但**判定之后再无痕迹**。用户想知道
+「我的规则会把日常流量派成什么样」只能一条一条手工问 —— 这正是他不敢开自动派活的直接原因。
+
+但把它塞进收件箱有明确代价：**会挤掉真实的未路由事件**（上限 50）。
+零代价替代是「单独计数、不占名额」，那需要先定清楚它在哪展示（面板？新的工具？`hub_status`？）
+—— 这一步是产品判断，不是我能单方面替用户定的。
+
+按铁律 13：**代价指得出来 ⇒ 留着问，不静默取舍。**
+
+**② `observe` 做默认值 —— 明确不做**
+
+`dsh-windows-superagent` 的默认是 `observe`，因为它是新产品、没有存量习惯要保护。
+我们不同：`hub_route` 一直在判定并记录，用户已经按 `auto` 语义在用。
+把默认改成 `observe` = **让现有用户的派活悄悄失效**。这是有代价的，做不得。
+
+**③ 另外两条我们已经做到了，不必学**
+
+- 「决定与执行分离」—— `hub_route` 的描述里就写着 *This tool does NOT deliver anything*
+- 「配了探测失败不阻塞启动」—— `sat_presets` 读不到时 `ok:false` + 列出试过的来源，照常工作
+
+### 交付
+
+新增 `docs/kb/observe-before-auto.md`（知识库第 184 篇，板块「判定与优先级」），
+按四段约定写全：出处 / 它怎么做的 / 我们能怎么用 / 是否已落地，并单列「搜不到的部分要说清」。
+
+索引与板块篇数同步更新，`check-docs` 四项 PASS。
+
+### 验证
+
+- 全量 **1530/1530**、fail 0
+- `check-docs` 四项 PASS（索引总数 184、板块合计一致、全部被索引、有第一次读路径）
+- preflight 41 项全过
+
+### 一条自我约束
+
+`web_search` 不可用，我没有把「GitHub 搜索能搜到三个」写成「市场上就这三个」。
+orca / codeg / OpenMausBot / rakazo / munder-difflin 这几个此前点名的产品**本轮没有查到可用仓库**，
+文档里写明「不作结论」。
 ## [2.0.102] - 2026-12-05
 
 ### 验证：主线②「动态读取预设，拿不到就明说，绝不编造」已成立
