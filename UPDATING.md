@@ -81,3 +81,30 @@ dsh plugin --profile <p> add dsh-session-superagent@latest
 
 插件依赖宿主内部 API（`ctx.tools`、`ctx.agents`）。升级到新的 DSH 内部 API 视为 **major**，
 因为旧宿主可能不再提供同样的服务。
+
+## MAINTENANCE.md 的版本行有 4 个数字，替换时必须全换
+
+`MAINTENANCE.md` 第 13 行「当前版本」长这样：
+
+```
+| 当前版本 | `2.0.101`（已发布：tag `v2.0.101` / GitHub Release `v2.0.101` / npm `latest=2.0.101`，main CI 双 Node 通过） |
+```
+
+**同一行里 `x.y.z` 出现 4 次。** 用「替换第一个匹配」的方式 bump（例如 JS 的
+`str.replace(old, new)` 只换第一处）会留下：
+
+```
+| 当前版本 | `2.0.101`（已发布：tag `v2.0.100` / ... / npm `latest=2.0.100`，...） |
+```
+
+而 `check-maintenance.mjs` 的「文档版本行」一项会因此 **FAIL**，`pnpm publish` 的
+`prepublishOnly` 直接拦住发布（2.0.100 / 2.0.101 各踩了一次）。
+
+**做法**：对 `MAINTENANCE.md` 用**全局替换**（`replaceAll`，或 sed 的 `s/old/new/g`），
+或者干脆只改版本号那三处引用来源。bump 完跑一次：
+
+```sh
+node scripts/check-maintenance.mjs   # 必须看到 PASS 文档版本行
+```
+
+这条门禁是新加的（2.0.100），它拦的正是 B 组 M9 报告的那类「同一行两个版本并存」。
