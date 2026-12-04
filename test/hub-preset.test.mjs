@@ -437,6 +437,7 @@ test('重启脚本：文件必须是 UTF-8 BOM（PowerShell 5.1 否则读中文�
 test('sat_presets：读不到注册表时返回 ok:false，不能伪装成空列表', async () => {
   process.env.DSH_SUPERAGENT_STATE = (await import('./fixtures/tmpdir.mjs')).tempDir('sat-presets-none-')
   process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS = '1'
   process.env.DSH_SUPERAGENT_OFFLINE = '1'
   const mod = await import('../lib/index.js?sat-presets-none=' + Date.now())
   const { createTestHost } = await import('./fixtures/host.mjs').catch(() => ({}))
@@ -472,6 +473,7 @@ test('sat_presets：拿不到宿主注册表时，仍要给出自己确定知道
   const { tempDir } = await import('./fixtures/tmpdir.mjs')
   process.env.DSH_SUPERAGENT_STATE = tempDir('sp-fallback-')
   process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS = '1'
   process.env.DSH_SUPERAGENT_OFFLINE = '1'
   const mod = await import('../lib/index.js?sp-fallback=' + Date.now())
   const bag = []
@@ -509,6 +511,7 @@ test('watch_doctor：宿主版本读不到时要明说，不能编造版本号',
   const { tempDir } = await import('./fixtures/tmpdir.mjs')
   process.env.DSH_SUPERAGENT_STATE = tempDir('ver-')
   process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS = '1'
   process.env.DSH_SUPERAGENT_OFFLINE = '1'
   const mod = await import('../lib/index.js?ver=' + Date.now())
   const bag = []
@@ -529,4 +532,43 @@ test('watch_doctor：宿主版本读不到时要明说，不能编造版本号',
   // 反向：不能出现任何具体的伪版本号
   assert.equal(/\d+\.\d+\.\d+/.test(line.replace('0.2.2-rc.1', '').replace('0.3.0', '')), false,
     '不能编造宿主版本号：' + line)
+})
+// ── sat_presets 真正能列出预设了（主线②落地）────────────────────────
+// 2.0.69 时只能诚实说「拿不到」。2.0.75 找到了真正可枚举的来源：
+// **预设是声明在 patch 文件里的**，这是事实而非猜测。
+//
+// 关键区分（实测踩过）：顶层 `name:` 是插件包名，`config.name` 才是预设显示名；
+// config 下面还有 plugins: 嵌套块，各带自己的 id/name。
+// 一开始按「config 之后一律捕获」会把 standard 的显示名读成
+// '@deepseek-ai/dsh-persona' —— 报给用户就是错的。
+test('sat_presets：能从 patch 文件真正列出预设，且不把插件名当预设名', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  process.env.DSH_SUPERAGENT_STATE = tempDir('sat-patch-')
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  delete process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS
+  const mod = await import('../lib/index.js?sat-patch=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    agents: { currentInitiator: () => ({ id: 's1' }), get: () => undefined },
+    get: () => undefined,
+    effect: (fn) => fn(), inject: () => {},
+  })
+  const tool = bag.find((t) => t.name === 'sat_presets')
+  assert.ok(tool, 'sat_presets 必须注册')
+  const out = JSON.parse(await tool.execute({ format: 'json' }))
+  assert.equal(out.ok, true, '能从 patch 读到就不该再说拿不到：' + (out.reason || ''))
+  assert.ok(Array.isArray(out.sources) && out.sources.length > 0, '要说明来源：' + JSON.stringify(out.sources))
+  // 本插件的预设必须在，且用的是 config.name（SuperAgent），不是插件包名
+  const own = out.presets.find((x) => x.id === 'superagent')
+  assert.ok(own, '必须列出本插件自带的 superagent 预设')
+  assert.equal(own.name, 'SuperAgent', '要取 config.name，不是顶层插件名')
+  // 反向：绝不能把 '@deepseek-ai/dsh-agent-preset' 或 '@deepseek-ai/dsh-persona'
+  // 这类插件包名当成预设名报出去
+  for (const p of out.presets) {
+    assert.equal(String(p.name).startsWith('@deepseek-ai/'), false,
+      '不能把插件包名当预设名：' + p.id + ' → ' + p.name)
+  }
 })

@@ -2,6 +2,85 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.75] - 2026-12-04
+
+### Fixed：主线②真正落地 —— `sat_presets` 现在能列出预设了
+
+#### 之前的状态
+
+2.0.69 我把它改成「两级回答」：宿主注册表读不到时，给出本插件自己确定知道的
+`superagent`，并用 `ok:false` + `partial:true` 说明「这不是完整列表」。
+
+那是**诚实的兜底**，但不是**解决问题的能力**。README 说「可以现查本机有哪些预设可选」，
+实际只能报出一个。
+
+#### 找到真正的来源：预设是**声明在 patch 文件里**的
+
+这不是猜的，是结构事实：
+
+```yaml
+- id: preset-standard
+  name: '@deepseek-ai/dsh-agent-preset'    # ← 插件包名，不是预设名
+  config:
+    id: standard
+    order: 1
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'   # ← 嵌套块里的，更不是预设名
+```
+
+扫 `id: preset-*` 块 + 只取 `config` 直属层的 `id` / `name` / `description` / `order`。
+
+#### 实测踩到的坑（第一版就错了）
+
+第一版按「`config:` 之后一律捕获」写，结果 `standard` 的显示名被读成
+**`@deepseek-ai/dsh-persona`** —— 报给用户就是错的信息。
+
+修法两重保险：
+
+1. 只认 `config` **直属层缩进**的键，遇到不在白名单的键（如 `plugins`）即停
+2. 每个字段**首值不覆盖**（`entry[key] === undefined` 才写）
+
+#### 现在的输出
+
+```
+当前可选预设（来自 patch:self + patch:home，共 2 个）：
+- superagent · SuperAgent
+  超级主控：用 hub_route 决定事件交给哪个已配置会话，投递交给插件；自己不执行命令。
+- standard
+```
+
+`standard` 的 name 是空的 —— 因为 home patch **本来就没给它声明 `config.name`**。
+**空着比编一个好看的名字诚实**。
+
+JSON 还会给出 `sources: ["patch:self", "patch:home"]` 和每个预设各自的来源。
+
+#### 仍然读不到的部分
+
+宿主内置 bundle 里声明的预设（官方 `@deepseek-ai/*` 那几个）**仍然读不到** ——
+它们的 patch 在 asar 内，文件系统访问不到。所以列出的只是「能从 patch 读到的」
+加「本插件自带的」。这一点写进了 `sources`，不假装完整。
+
+### 验证
+
+- 全量 **1488/1488**、fail 0（1487 → +1）
+- 实测输出正确列出 `superagent`（name=SuperAgent）+ `standard`（name 空）
+- **反向断言**：绝不能出现以 `@deepseek-ai/` 开头的「预设名」
+- 加了一个仅供测试的开关 `DSH_SUPERAGENT_NO_PATCH_PRESETS=1`，用来验证「全都读不到」的兜底路径（对用户无影响）
+
+### 顺带：dori-superagent 读完了
+
+上一轮记「仍然没读」，这轮读完，补进 `docs/取经-DSH生态直接竞品.md` 第八节。
+
+它最核心的设计是 **No "done" without proof**：声称完成必须带证据，证据要对照**实时状态**
+核验（PR 已合并 / issue 已关闭 / 版本在 npm / 命令通过 / URL 有响应），核验不过 5 分钟打回。
+
+**我们为什么不照做**：`watch_ack` 的 ack 语义是「这个条目我看过了，别再叫我」，
+**不是**「这项工作完成了」。把核验强加到 ack 上是错的 —— 有些 issue 的判断就是「不修」，
+那个决定没有任何「实时状态」可核验。要做得做成**独立的完成动作**，属于新功能。
+
+四个竞品读完，只落地一条（宿主版本档位 2.0.74 + 本轮预设枚举）。其余三条都写了
+「为什么不做」—— 按铁律 13，能指名代价的必须先问，指不出的才直接做。
 ## [2.0.74] - 2026-12-04
 
 ### Added：watch_doctor 报告宿主版本档位（取经 dsh-chief）
