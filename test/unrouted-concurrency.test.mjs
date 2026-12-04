@@ -96,7 +96,11 @@ test('写盘失败时 watch_start / watch_stop / watch_pr_stop 都必须如实�
     get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
     effect: (f) => f(), inject: () => {}, on() {},
   })
-  chmodSync(sp, 0o444)  // 制造写盘必然失败
+  // 制造写盘必然失败 —— 不能用 chmod 444：CI 以 root 运行时 444 照样可写，那条路在 Linux 上根本没失败过。
+  // 改成把状态文件路径变成一个**目录**：open/rename 必然 EISDIR，跨平台可靠。
+  const { rmSync, mkdirSync } = await import("node:fs")
+  rmSync(sp, { force: true })
+  mkdirSync(sp, { recursive: true })
   const call = async (name, args) => String(await bag.find((t) => t.name === name).execute(args))
   const cases = [
     ['watch_start', { repo: 'acme/new' }, '建守'],
