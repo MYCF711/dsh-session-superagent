@@ -4107,3 +4107,64 @@ test('groupHasNoLiteralAnchor：剥掉变长原子后剩不下锚点才算危险
     assert.equal(groupHasNoLiteralAnchor(body), false, '应判有锚点：' + body)
   }
 })
+
+// ── 三条「同一输入只有它炸」的健壮性缺口（双盲 A 组 2026-12-04）────────
+
+// ① watch_ack 裸用 entry.provider：老状态文件缺这个字段时抛未捕获异常
+//    （provider not registered: unknown），而同一份输入下 watch_status / watch_trace
+//    / watch_stop 全部正常 —— 同一文件其它 6 处都写了 `|| 'github'`，只有它没写。
+test('watch_ack：缺 provider 或大小写不一都不抛未捕获异常', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  for (const prov of [undefined, 'Gitee', 'github']) {
+    const dir = tempDir('ack-prov-')
+    process.env.DSH_SUPERAGENT_STATE = dir
+    process.env.DSH_SUPERAGENT_OFFLINE = '1'
+    process.env.DSH_SUPERAGENT_NO_POLL = '1'
+    const entry = { id: 'acme/x#S1', repo: 'acme/x', sessionId: 'S1', kind: 'issue',
+      enabled: true, intervalSec: 60, seen: {}, cursor: null }
+    if (prov !== undefined) entry.provider = prov
+    writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ schemaVersion: 1, watchers: { 'acme/x#S1': entry } }), 'utf8')
+    const mod = await import('../lib/index.js?ack-prov=' + Date.now() + String(prov))
+    const bag = []
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+      effect: (f) => f(), inject: () => {}, on() {},
+    })
+    const ack = bag.find((t) => t.name === 'watch_ack')
+    await assert.doesNotReject(
+      () => ack.execute({ repo: 'acme/x', number: 1 }),
+      'provider=' + String(prov) + ' 时不能抛未捕获异常',
+    )
+  }
+})
+
+// ② hub_inbox 读路径不夹上限：描述写 keeps at most 50，读路径原来原样返回整份列表
+test('hub_inbox：读路径也要夹 50，与写入侧口径一致', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('inbox-cap-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const rows = []
+  for (let i = 0; i < 60; i += 1) {
+    rows.push({ subject: 's' + i, reason: 'unrouted', at: new Date(Date.parse('2026-12-01T00:00:00Z') + i * 1000).toISOString() })
+  }
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ schemaVersion: 1, watchers: {}, unrouted: rows }), 'utf8')
+  const mod = await import('../lib/index.js?inbox-cap=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => null } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const j = JSON.parse(await bag.find((t) => t.name === 'hub_inbox').execute({ format: 'json' }))
+  assert.equal(j.entries.length, 50, '盘上 60 条时读路径只能给 50 条，实际 ' + j.entries.length)
+  assert.equal(j.entries[j.entries.length - 1].subject, 's59', '保留的应是最新那批')
+})
