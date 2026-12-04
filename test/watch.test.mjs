@@ -4668,3 +4668,54 @@ test('watch_start：恢复暂停的守不能绕过每会话上限', async () => 
   assert.ok(/最多/.test(out), '恢复也要被上限拦住，实际：' + out.slice(0, 80))
   assert.equal(running(), 20, '不能变成 21')
 })
+
+// ── A 组两条 Low（2026-12-04）──────────────────────────────────────
+
+// L10：没有 initiator 或宿主没有 agents 服务时，hub_route 把所有会话 id
+// 都当成「有关系」列出来 —— 候选列表变成会话清单泄露通道。
+test('hub_route：拿不到调用方时不能列出任何会话候选', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('leak-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mk = (repo, sid) => ({ id: repo + '#' + sid, repo, sessionId: sid, kind: 'issue', enabled: true, intervalSec: 60, provider: 'github', seen: {}, cursor: null, filters: {} })
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ schemaVersion: 1, watchers: {
+    'acme/a#ALICE': mk('acme/a', 'ALICE'),
+    'acme/b#BOB': mk('acme/b', 'BOB'),
+  } }), 'utf8')
+  const mod = await import('../lib/index.js?leak=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: () => null, effect: (f) => f(), inject: () => {}, on() {},  // 没有 agents 服务
+  })
+  const j = JSON.parse(String(await bag.find((t) => t.name === 'hub_route')
+    .execute({ subject: 'repo:x/1', rules: [], candidates: [], format: 'json' })))
+  assert.deepEqual(j.candidates, [],
+    '不知道调用方是谁时，沉默比猜更安全；实际列出了：' + JSON.stringify(j.candidates))
+})
+
+// L11：hub_inbox 的 drop 传非数组时静默忽略，回执照样返回列表 ——
+// 用户分不清「删了」和「没删」。
+test('hub_inbox：drop 传非数组时必须明确报错，不能静默忽略', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const dir = tempDir('drop-shape-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?dropshape=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: () => null, effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const inbox = bag.find((t) => t.name === 'hub_inbox')
+  const out = JSON.parse(String(await inbox.execute({ drop: 'repo:x/1', confirm: true, format: 'json' })))
+  assert.equal(out.ok, false, '形状不对要报 ok:false')
+  assert.ok(/数组/.test(out.error || ''), '要说清 drop 要数组，实际：' + String(out.error).slice(0, 60))
+})
