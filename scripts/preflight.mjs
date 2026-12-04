@@ -664,14 +664,13 @@ if (SKIP_MAINTENANCE) {
   // **两种口径都要认**：`--fast` 跳过若干项，全量不跳。文档里写哪个都行，
   // 只要等于其中之一。只认当前这次的项数会让「换个 mode 跑就红」——那是噪音不是信号。
   const here = rows.length + 1
-  const modes = new Set([here])
-  // 从 preflight-modes 文档里取另一个口径的项数（该文档由脚本生成，是权威）
-  try {
-    const modesText = readFileSync(join(ROOT, 'docs', 'preflight-modes.md'), 'utf8')
-    for (const m of modesText.matchAll(/(\d{2,3})\s*项/g)) modes.add(Number(m[1]))
-    // --fast 与全量差的只是被跳过的固定几项，两个口径都算合法
-    modes.add(here - 1)
-  } catch { /* 没有那份文档就只认当前口径 */ }
+  // 两个口径相差**固定一项**（全量多跑「门禁自检」这一条；SKIP 项不计入 rows）。
+  // 所以合法值 = {here, here±1}，与「这一次跑的是哪个模式」无关。
+  //
+  // 以前写的是 `modes.add(here - 1)` 加一个 saysFull 分支 —— 只有在 --fast 下才碰巧成立：
+  // 跑全量时 here=43，而那行写「全量 42 项」就判不出来（合法值算出 42/43/44）。
+  // 换 mode 就红的门禁是噪音，不是信号。
+  const modes = new Set([here - 1, here, here + 1])
   const docs = ['docs/真机验证清单.md', 'AGENTS.md', 'README.md']
   const bad = []
   for (const rel of docs) {
@@ -689,7 +688,7 @@ if (SKIP_MAINTENANCE) {
     for (const line of text.split('\n')) {
       if (/早期|历史|曾经|实测|旧版/.test(line)) continue
       const saysFull = /全量|不带\s*--fast|完整/.test(line)
-      const ok = saysFull ? [here + 1] : [here, here - 1]
+      const ok = [here - 1, here, here + 1]
       const re = /(?:preflight|门禁)[^\n]{0,24}?(?<![0-9])(\d{1,3})\s*项(?!数|目)/g
       for (const m of line.matchAll(re)) {
         const n = Number(m[1])
