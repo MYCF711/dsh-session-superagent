@@ -4231,3 +4231,48 @@ test('watch_start：跨会话共用 workdir 要告警，同会话不告警', asy
   assert.ok(otherSession.includes('同一个目录'), '告警要说清后果')
   assert.ok(otherSession.includes('isolated'), '告警要给出解法')
 })
+
+// ── ReDoS 第七次被打穿后改成运行时熔断（2026-12-04 双盲 A 组 Blocker）──────
+//
+// 静态形态判据从 2.0.69 到 2.0.85 被独立双盲打穿七次。第七轮的实测给出决定性证据：
+// 「锚点数」这类静态指标无法区分 (?:#\d+)+（0ms）与 (.*a){12}b（>3000ms）——两者都是 1。
+// 这不是「又漏了一个形态」，而是「用静态形态预测回溯耗时」本身不成立。
+//
+// 所以改成真的跑一次、但有时间上限：vm.Script 的 timeout 能中断同步的 C++ 正则回溯。
+test('safePatternTest：攻击形态必须被熔断，正常规则必须放行', async () => {
+  const { safePatternTest } = await import('../lib/watch.js')
+  // 七轮双盲发现的所有攻击形态（用不命中大输入 —— 命中输入测不出 ReDoS）
+  const attacks = [
+    ['(.*a){12}b', 'a'.repeat(40) + '!'],
+    ['(x?y?)+z', 'xy'.repeat(40) + '!'],
+    ['((x+)|(y+)){6}z', 'x'.repeat(80) + '!'],
+    ['(.*x){8}y', 'x'.repeat(40) + '!'],
+    ['(a?a)+b', 'a'.repeat(60) + '!'],
+    ['((a|b)+){4}c', 'ab'.repeat(40) + '!'],
+    ['(a+)+b', 'a'.repeat(40) + '!'],
+    ['((a+))+b', 'a'.repeat(40) + '!'],
+  ]
+  for (const [pat, subject] of attacks) {
+    const r = safePatternTest(pat, subject)
+    assert.equal(r.ok, false, '必须熔断：' + pat)
+    assert.equal(r.reason, 'pattern-timeout', '原因应是超时：' + pat)
+  }
+  // 正常规则：必须放行且给出正确匹配结果
+  const sane = [
+    ['repo:acme/.*', 'repo:acme/web-dashboard#1234 Fix flaky test', true],
+    ['issue-\\d+', 'repo:acme/web-dashboard#1234', false],
+    ['v\\d+\\.\\d+\\.\\d+', 'v2.0.85 release', true],
+    ['(p1|p2)+', 'p1p2 labels', true],
+    ['(feat|fix)+', 'fixfeat', true],
+    ['(?:#\\d+)+', '#1#2#3', true],
+  ]
+  for (const [pat, subject, expectHit] of sane) {
+    const r = safePatternTest(pat, subject)
+    assert.equal(r.ok, true, '正常规则被误伤：' + pat + ' → ' + r.reason)
+    assert.equal(r.hit, expectHit, '匹配结果不对：' + pat)
+  }
+  // 非法正则要报 bad-regex，不能报超时
+  const bad = safePatternTest('(?i)URGENT', 'x')
+  assert.equal(bad.ok, false)
+  assert.equal(bad.reason, 'bad-regex', '非法语法应报 bad-regex')
+})
