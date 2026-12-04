@@ -178,6 +178,106 @@
 | `at` | 稳定 |
 | `labelNote` | 稳定 |
 
+## hub_route
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `targetSessionId` | 稳定 |
+| `ruleId` | 稳定 |
+| `reason` | 稳定 |
+| `candidates` | 稳定 |
+| `skipped` | 稳定 |
+| `recorded` | 稳定 |
+| `rejectedTarget` | 可选 |
+| `why` | 可选 |
+| `whyText` | 可选 |
+| `pool` | 可选 |
+
+**`skipped`**
+
+| 字段 | 稳定性 |
+|---|---|
+| `ruleId` | 稳定 |
+| `reason` | 稳定 |
+
+## hub_inbox
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `count` | 稳定 |
+| `entries` | 稳定 |
+
+**`entries`**
+
+| 字段 | 稳定性 |
+|---|---|
+| `subject` | 稳定 |
+| `reason` | 稳定 |
+| `at` | 稳定 |
+| `why` | 可选 |
+| `whyText` | 可选 |
+
+## sat_presets
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `ok` | 稳定 |
+| `source` | 稳定 |
+| `sources` | 稳定 |
+| `presets` | 稳定 |
+| `partial` | 稳定 |
+| `note` | 可选 |
+
+**`presets`**
+
+| 字段 | 稳定性 |
+|---|---|
+| `id` | 稳定 |
+| `name` | 实验 |
+| `description` | 实验 |
+| `source` | 实验 |
+
+## watch_pr_status
+
+**顶层**
+
+| 字段 | 稳定性 |
+|---|---|
+| `schemaVersion` | 稳定 |
+| `session` | 稳定 |
+| `watchers` | 稳定 |
+
+**`session`**
+
+| 字段 | 稳定性 |
+|---|---|
+| `id` | 稳定 |
+| `used` | 稳定 |
+| `cap` | 稳定 |
+| `capped` | 稳定 |
+
+**`watchers[]` 每条**
+
+| 字段 | 稳定性 |
+|---|---|
+| `repo` | 稳定 |
+| `provider` | 稳定 |
+| `sessionId` | 稳定 |
+| `enabled` | 稳定 |
+| `intervalSec` | 稳定 |
+| `seenComments` | 稳定 |
+| `lastPoll` | 可选 |
+| `lastError` | 可选 |
+
 ---
 
 新增字段必须登记在 `test/fixtures/contract-stability.json`，否则 `node --test` 会红；

@@ -113,3 +113,46 @@ test('optional 校验仍拒绝缺 stable 与未知字段，允许 optional 缺�
   assert.equal(sameSetWithOptional(['required', 'future'], Object.keys(shape), shape), true)
   assert.equal(sameSetWithOptional(['required', 'future', 'poll'], Object.keys(shape), shape), true)
 })
+
+// ── 新增登记的工具也要**真的被检查**（双盲 B 组 2026-12-04）──────────────
+// 原来这段只对写死的 6 个工具做字段断言。往清单里加条目但测试不遍历，
+// 等于给了一个「已登记」的假象 —— 字段改名照样没人拦。
+//
+// hub_route 是 Hub 预设的唯一数据入口（persona 直接教模型读它的 JSON），
+// 它没有契约 = 改坏字段名不会有任何东西变红。
+test('新登记的 hub_route / hub_inbox / sat_presets / watch_pr_status 字段也必须被核对', async () => {
+  const { tools, mod: mod0 } = await loadTools()
+  const byName = (name) => tools.find((tool) => tool.name === name)
+  const parse = async (name, args) => JSON.parse(await byName(name).execute({ ...args, format: 'json' }))
+
+  // hub_route：先建一条守，让 candidates 非空
+  await byName('watch_start').execute({ repo: 'o/route', format: 'json' })
+  const st = mod0.__test.readState()
+  const sid = Object.values(st.watchers)[0].sessionId
+  const route = await parse('hub_route', {
+    subject: 'repo:o/route#1',
+    rules: [{ kind: 'pattern', match: 'repo:o/', sessionId: sid }],
+    candidates: [sid],
+  })
+  assert.ok(sameSet(Object.keys(route), Object.keys(manifest.hub_route.root)),
+    'hub_route 根字段变了：' + Object.keys(route).join(','))
+
+  // hub_inbox：空箱也要能核对根字段
+  const inbox = await parse('hub_inbox', {})
+  assert.ok(sameSet(Object.keys(inbox), Object.keys(manifest.hub_inbox.root)),
+    'hub_inbox 根字段变了：' + Object.keys(inbox).join(','))
+
+  const presets = await parse('sat_presets', {})
+  assert.ok(sameSet(Object.keys(presets), Object.keys(manifest.sat_presets.root)),
+    'sat_presets 根字段变了：' + Object.keys(presets).join(','))
+  // presets[] 的每条字段（有数据时才核）
+  if (Array.isArray(presets.presets) && presets.presets.length) {
+    assert.ok(sameSetWithOptional(Object.keys(presets.presets[0]),
+      Object.keys(manifest.sat_presets.presets), manifest.sat_presets.presets),
+      'sat_presets.presets[] 字段变了：' + Object.keys(presets.presets[0]).join(','))
+  }
+
+  const prStatus = await parse('watch_pr_status', {})
+  assert.ok(sameSet(Object.keys(prStatus), Object.keys(manifest.watch_pr_status.root)),
+    'watch_pr_status 根字段变了：' + Object.keys(prStatus).join(','))
+})
