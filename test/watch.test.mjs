@@ -3991,3 +3991,39 @@ test('unroutedExplain：rejectedTarget 是字符串时也要点名', async () =>
   const r = unroutedExplain({ reason: 'unrouted', rejectedTarget: 'gone-session' }, { candidates: ['x'], known: 1 })
   assert.ok(r.text.includes('gone-session'), '字符串形态也要点名：' + r.text)
 })
+
+// ── 陈旧 Ticket 扫描（取经客服工单 SLA，文档 A2 项）──────────────────
+// 卡在 running 的 Ticket 和正在跑的看起来完全一样，用户只能靠直觉去翻面板。
+// 这个纯函数不读盘/不写盘/不设定时器 —— 由已有投影顺带算一次，所以是零代价。
+test('scanStaleTickets：按状态 × 龄期判陈旧，终态永不报', async () => {
+  const { scanStaleTickets } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-04T12:00:00Z')
+  const mk = (id, status, minutesAgo) => ({
+    id, status,
+    updatedAt: new Date(now - minutesAgo * 60000).toISOString(),
+  })
+  const r = scanStaleTickets([
+    mk('run-old', 'running', 120),   // 阈值 60 → 陈旧
+    mk('run-new', 'running', 10),    // 阈值内 → 不报
+    mk('ended-old', 'ended', 9999),  // 终态 → 永不报
+    mk('failed-old', 'failed', 9999),
+    mk('blocked-old', 'blocked', 300), // 阈值 240 → 陈旧
+    mk('blocked-new', 'blocked', 60),  // 阈值内
+  ], now)
+  const ids = r.map((x) => x.ticketId)
+  // 按 sinceMs 降序：blocked-old 停了 300 分钟，比 run-old 的 120 分钟更陈旧，排前面
+  assert.deepEqual(ids, ['blocked-old', 'run-old'], '只报真正陈旧的，按龄期降序：' + JSON.stringify(ids))
+  assert.equal(ids.includes('ended-old'), false, '终态不能被报成陈旧')
+  // r[0] 是 blocked-old（最陈旧），验证 reason 说的是它自己的状态
+  assert.ok(r[0].reason.includes('blocked'), 'reason 要说清状态：' + r[0].reason)
+  assert.ok(/\d+ 分钟/.test(r[0].reason), 'reason 要说清停了多久：' + r[0].reason)
+})
+
+test('scanStaleTickets：畸形入参不崩', async () => {
+  const { scanStaleTickets } = await import('../lib/watch.js')
+  for (const bad of [null, undefined, 42, {}, { a: null }, [null, 1, 'x']]) {
+    assert.doesNotThrow(() => scanStaleTickets(bad, Date.now()))
+  }
+  assert.deepEqual(scanStaleTickets([], NaN), [], 'now 非法时返回空数组')
+  assert.deepEqual(scanStaleTickets({}, Date.now()), [])
+})
