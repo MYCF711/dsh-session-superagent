@@ -3852,3 +3852,48 @@ test('filterReason：assignee 与 item.labels 异形也不能抛', () => {
   assert.equal(filterReason(base, { ...DEFAULT_FILTERS, onlyAssigned: true, assignee: 'bob' }), null)
   assert.equal(filterReason(base, { ...DEFAULT_FILTERS, onlyAssigned: true, assignee: 'carol' }), '未指派给 @carol')
 })
+
+// ── 崩溃残留锁：持有者进程已死应立刻回收（双盲 C 组指出的缺口）──────
+// 只看 mtime 的话，「进程刚崩溃就重启」这个**最常见的场景**反而最慢：
+// 锁的 mtime 就是崩溃时刻，必然 < 60 秒，于是要白等满 60 秒才回收。
+// 实测单次写入阻塞 35624ms。
+//
+// 本仓 scripts/gate-lock.mjs 早就是「pid 存活 + maxAge」双判据，状态锁没照做。
+// pid 会被复用，所以两个判据都要（gate-lock 的注释记过复用 pid 白等 180 秒的真机事故）。
+test('状态写锁：持有者进程已死时立刻回收，不必等满 60 秒', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('lock-owner-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?lock-owner=' + Date.now())
+  mod.__test.writeState({ watchers: {} })
+  // 造「刚崩溃」：token 里的 pid 几乎肯定不存在，mtime 是现在（未超 60 秒）
+  writeFileSync(join(dir, 'watchers.json.lock'), '999999:1700000000000:dead')
+  const t0 = Date.now()
+  const merged = mod.__test.writeState({ watchers: { x: { repo: 'a/b' } } })
+  const ms = Date.now() - t0
+  assert.ok(ms < 2000, '死进程的锁应毫秒级回收，实际 ' + ms + 'ms（旧版约 35600ms）')
+  assert.ok(merged && !merged.writeError, '回收后写入应当成功')
+})
+
+// 反方向必须守住：活进程持有的锁不能被抢（否则临界区重叠）。
+test('状态写锁：活进程持有的锁不能被抢', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('lock-alive-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?lock-alive=' + Date.now())
+  mod.__test.writeState({ watchers: {} })
+  // 用本进程 pid 造一把「活着、且新鲜」的锁
+  writeFileSync(join(dir, 'watchers.json.lock'), process.pid + ':1:alive')
+  const merged = mod.__test.writeState({ watchers: { y: { repo: 'c/d' } } })
+  assert.ok(merged && merged.writeError, '活进程的锁必须挡住我们，并如实报告失败')
+})
