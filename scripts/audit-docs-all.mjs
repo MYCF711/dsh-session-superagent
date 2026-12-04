@@ -22,8 +22,11 @@ const code = [
   readFileSync(join(root, 'lib', 'gh-format.js'), 'utf8'),
 ].join('\n')
 
-const tools = new Set([...code.matchAll(/name: '(watch_[a-z_]+)'/g)].map((m) => m[1]))
-const routes = new Set([...code.matchAll(/path: '(\/session-superagent\/[a-z-]+)'/g)].map((m) => m[1]))
+// 放过全部工具名：原来只抓 watch_*，于是 hub_route / hub_inbox / sat_presets / github / repo_here
+// 的文档漂移永远不被发现（双盲契约组 M1：实际 15 个工具只覆盖 10 个，门禁还打印「都对得上」）。
+const tools = new Set([...code.matchAll(/name: '((?:watch|hub|sat)_[a-z_]+|github|repo_here)'/g)].map((m) => m[1]))
+// 路由名里有 /（gates/models 等），原来的 [a-z-]+ 会漏掉那 3 条 —— 实际 16 条只抓到 13 条。
+const routes = new Set([...code.matchAll(/path: '(\/session-superagent\/[a-z/-]+)'/g)].map((m) => m[1]))
 
 function walkDocs(dir, out = []) {
   for (const name of readdirSync(dir)) {
