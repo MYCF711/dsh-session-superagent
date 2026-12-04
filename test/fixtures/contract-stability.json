@@ -154,7 +154,6 @@
       "why": "optional",
       "whyText": "optional",
       "pool": "optional",
-      "skippedRules": "optional",
       "droppedByCap": "optional",
       "recordSkippedReason": "optional"
     },
