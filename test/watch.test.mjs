@@ -4496,3 +4496,78 @@ test('resolveTarget：坏规则不能靠条数把总耗时乘出来', async () =
   assert.equal(r2.reason, 'too-many-rules', '超条数必须整批拒绝')
   assert.ok(typeof r2.whyText === 'string' && r2.whyText.length > 0, '要给人能读的说明')
 })
+
+// ── A 组 High：状态恢复与写失败口径（2026-12-04）─────────────────────
+//
+// H4：状态文件坏了从 .bak 恢复时，doctor 说「原文件留在 .corrupt-* 里」，
+//     而那条路径**从不创建**那个文件（只有「备份也坏」才创建）。
+//     用户想查「为什么坏」时什么都找不到。
+// H5：watch_ack 写盘失败抛 OUTBOX_MODULAR_COMMIT_FAILED，其余 7 个写工具都返回
+//     {ok:false, error}。同一类故障，两种对外形态。
+test('状态从备份恢复时必须留下 .corrupt-*，且 doctor 要说清丢了一条', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { readFileSync, writeFileSync, readdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('corrupt-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?corrupt=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const tool = (n) => bag.find((t) => t.name === n)
+  await tool('watch_start').execute({ repo: 'acme/a', intervalSec: 60 })
+  await tool('watch_start').execute({ repo: 'acme/b', intervalSec: 60 })
+  // 制造半截写入（模拟断电）
+  const full = readFileSync(join(dir, 'watchers.json'), 'utf8')
+  writeFileSync(join(dir, 'watchers.json'), full.slice(0, 40))
+  // 触发恢复
+  const doctor = String(await tool('watch_doctor').execute({}))
+  const files = readdirSync(dir)
+  assert.ok(files.some((f) => f.includes('.corrupt-')),
+    '.corrupt-* 必须真的被创建（doctor 说过它在）。实际目录：' + files.join(','))
+  const line = doctor.split('\n').find((l) => l.includes('备份')) || ''
+  assert.ok(/最后一次写入.*丢|丢.*最后一次/.test(line),
+    'doctor 要说清「最后一次写入的那条可能丢了」，实际：' + line.slice(0, 90))
+})
+
+test('watch_ack 写盘失败必须返回结构化错误，不能抛异常', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { chmodSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('ack-fail-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?ackfail=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const tool = (n) => bag.find((t) => t.name === n)
+  await tool('watch_start').execute({ repo: 'acme/x', intervalSec: 60 })
+  // 制造写盘失败：把状态文件换成**目录**（EISDIR）。
+  // 不能用 chmod 444 —— CI 以 root 跑，root 无视文件权限，写盘照常成功。
+  const { rmSync, mkdirSync } = await import('node:fs')
+  rmSync(join(dir, 'watchers.json'), { force: true })
+  mkdirSync(join(dir, 'watchers.json'), { recursive: true })
+  // 不抛异常 —— 这是本用例的核心断言
+  await assert.doesNotReject(
+    () => tool('watch_ack').execute({ repo: 'acme/x', number: 14, format: 'json' }),
+    'watch_ack 不能把写盘异常直接漏给调用方（其余 7 个写工具都返回 {ok:false}）',
+  )
+  const j = JSON.parse(String(await tool('watch_ack').execute({ repo: 'acme/x', number: 14, format: 'json' })))
+  assert.equal(j.ok, false, 'ack 失败要报 ok:false')
+  // 状态文件变目录后 readState 读不到守，可能走「找不到守」或「写盘失败」两条路径，
+  // 两条都必须 ok:false —— 核心是「不抛异常 + 不假成功」。
+  assert.ok(j.failed ? j.failed.number !== undefined : typeof j.error === 'string',
+    '要说清失败原因（failed.number 或 error），实际：' + JSON.stringify(Object.keys(j)))
+})
