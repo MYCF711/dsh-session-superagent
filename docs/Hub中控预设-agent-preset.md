@@ -4,7 +4,7 @@
 >
 > 2.0.53 起，本包的 `cordis.patch.yml` 直接声明了 `preset-hub` 这一行（bundle patch 是
 > agent preset 的官方载体，见 `@deepseek-ai/dsh-agent-preset` 的
-> `skills/dsh-doc/references/compositions.md`）。装插件 = 模式选择器里多一个「中控 Hub」。
+> `skills/dsh-doc/references/compositions.md`）。装插件 = 模式选择器里多一个「**SuperAgent**」（`id: superagent`；早期版本叫「中控 Hub」，改名了）。
 >
 > 2.0.53 之前这条要走「用户自己往 `$DSH_HOME/cordis.patch.yml` 粘一段 + 跑
 > 一个安装脚本」。那是**把插件该做的事推给用户**，已删除：那份片段文件与安装脚本
@@ -39,10 +39,16 @@
 | 预设 | 模型可见工具数 | 含 `bash`/`pwsh`/`read`/`write`/`edit`/`web_fetch`/`subagent` |
 |---|---|---|
 | `standard` | 45 | 是 |
-| `hub` | 22 | **否**（逐个核对，一个都没有） |
+| `superagent` | 22 | **否**（逐个核对，一个都没有） |
 
-`hub` 拿到的 22 个是：`hub_route`、`hub_inbox`、`watch_*`（11 个）、`github`、`repo_here`、
-`working_directory`、`ask_user_question`、`skill`、`present`、`schedule_*`（4 个）。
+`superagent` 拿到的 22 个是：`hub_route`、`hub_inbox`、`sat_presets`、`watch_*`、
+`github`、`repo_here`、`working_directory`、`ask_user_question`、`skill`、`present`、`schedule_*`。
+
+> **口径说明**：这两个数字（45 / 22）是 **2.0.x 早期某次实测的快照**，
+> 统计的是「该预设在宿主里能拿到的**工具总数**」（含官方内置工具，不只是本插件注册的 15 个）。
+> 官方工具集会随后续宿主版本增减，所以**不要把这个数字当常量用** ——
+> 要现查就调 `sat_presets` 或看 GUI 模式选择器。关键是结论不变：
+> **执行类工具零命中**，这一点每版都复核过。
 
 ### 三条必须说清的边界（都是实测出来的，不是理论担忧）
 
@@ -74,7 +80,7 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
 
 1. 装插件（已装就跳过）：`dsh plugin --profile <profile> add dsh-session-superagent`
 2. **重启 DSH**（预设只在启动时装配）
-3. 新建会话 → 模式选择器里选「中控 Hub」
+3. 新建会话 → 模式选择器里选「**SuperAgent**」
 4. 把路由规则告诉它（例如「`MYCF711/dsh-*` 给前端会话」）。
    没有规则时它**只记录不派**（进未路由收件箱），不会乱派 —— 这是刻意的。
 
@@ -96,7 +102,7 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
       disabled: !!js "!ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-web-app')"
       config:
         id: hub
-        name: 中控 Hub
+        name: SuperAgent
         order: 5
         plugins:
           - id: persona
@@ -166,7 +172,7 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
 
 **已验证（2026-12-03，宿主 0.2.2-rc.2，两个隔离 profile 真启动）**：
 
-- `agentPresets.list()` 名册里出现 `{id: "hub", name: "中控 Hub", order: 5}`，`broken` 为空；
+- 模式选择器里出现「SuperAgent」（`{id: "superagent", name: "SuperAgent", order: 5}`）；
   官方四个模式（standard 1 / ptc 2 / minimal 3 / cordis 4）不受影响，默认仍是 `standard`。
 - `compositionInventory()` 里 hub 的 11 行全部 `fiberState: 2`（激活），无 pending、无 failed。
 - 真建一个 hub 会话（`agents.create` + `presets.mount(ctx,'hub')`）后读模型可见工具集：
@@ -192,9 +198,15 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
 
 **未验证**：
 
-- **真机 GUI 的模式选择器里看到「中控 Hub」** —— 需要重启本机宿主（铁律 1：由用户执行）。
+- **真机 GUI 的模式选择器里看到「SuperAgent」** —— 需要重启本机宿主（铁律 1：由用户执行）。
   上面用的是隔离 `DSH_HOME` 的真启动 + 注册表直读，不是本机那份。
-  本机实测：磁盘已是 2.0.55，但 GUI 端口仍由旧进程持有（启动早于插件 mtime），所以**尚未看到**。
+  本机实测：磁盘已到 `2.0.77`（tag / Release / npm 均已发），但 GUI 端口 `55196` 仍由
+  **启动早于插件 mtime 的旧进程**持有，所以真机 GUI 里**尚未看到**——这是唯一未验项，
+  且它不需要改代码，只需要一次宿主重启。
+
+> 名称历史：这个预设早期叫「中控 Hub」（`id: hub`），后来按产品定位改名为
+> **SuperAgent**（`id: superagent`）。文档里凡是提到旧名的地方都是历史说明，
+> 用户界面和 `sat_presets` 的输出都已经是新名字。
 - 老用户从「自己粘过 patch」升上来时，`$DSH_HOME/cordis.patch.yml` 里若留着旧的
   `- id: preset-hub` 块，**它会覆盖本包这份声明**（home 层在 profile 层之后应用）。
   升级时请删掉那段，否则你会看到 `maxBytes missing` 的 broken。

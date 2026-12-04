@@ -606,3 +606,49 @@ test('sat_presets：patch 来源必须标 partial:true 并说明缺口', async (
     assert.ok(text.includes('不完整'), '文本也要明说不完整：' + text.slice(0, 120))
   }
 })
+
+// ── YAML 扫描器不能把正文当结构（双盲核心组 2026-12-04 实测三缺陷）──
+// ① 块标量（suffix: |）的正文里出现 `- id: preset-phantom` 会被当成真预设
+//    用户照着建会话会得到空会话或错会话
+// ② 行内注释 `name: Real   # 显示名` 被当成值的一部分
+// ③ 块标量样式符 `|` / `>-` 被当成 description 的值
+test('sat_presets：块标量正文与行内注释不能被当结构', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('yaml-')
+  mkdirSync(dir, { recursive: true })
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const home = join(dir, 'fakehome')
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(home, 'cordis.patch.yml'), [
+    '- id: preset-real',
+    "  name: '@deepseek-ai/dsh-agent-preset'",
+    '  config:',
+    '    id: real',
+    '    name: Real   # 显示名',
+    '    description: |',
+    '      文档示例：',
+    '      - id: preset-phantom',
+    '        config:',
+    '          id: phantom',
+    '          name: 幻觉预设',
+  ].join('\n'), 'utf8')
+  process.env.DSH_HOME = home
+  const mod = await import('../lib/index.js?yaml-scan=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: () => null, effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const out = JSON.parse(await bag.find((t) => t.name === 'sat_presets').execute({ format: 'json' }))
+  assert.equal(out.presets.some((p) => p.id === 'phantom'), false,
+    '块标量正文里的假预设不能被读出来：' + JSON.stringify(out.presets.map((p) => p.id)))
+  const real = out.presets.find((p) => p.id === 'real')
+  assert.ok(real, '真预设必须读出来')
+  assert.equal(real.name, 'Real', '行内注释必须剥掉，实际：' + JSON.stringify(real.name))
+  assert.equal(real.description, '', '块标量样式符不是值，实际：' + JSON.stringify(real.description))
+})
