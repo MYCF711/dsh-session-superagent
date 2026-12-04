@@ -4276,3 +4276,72 @@ test('safePatternTest：攻击形态必须被熔断，正常规则必须放行',
   assert.equal(bad.ok, false)
   assert.equal(bad.reason, 'bad-regex', '非法语法应报 bad-regex')
 })
+
+// ── 两条 Blocker（双盲 B 组 2026-12-04）────────────────────────────
+
+// B1：Gitee 守 ack 失败被判 notfound 时抛 ReferenceError。
+// 根因是暂时性死区：`label` 的 const 声明在使用它的那一行**后面**。
+// 触发条件是「Gitee 守 + ack 失败 + notfound」——新装用户没配 Gitee token 时，
+// acknowledge() 正好返回 404 文本，所以**首次 ack 必崩**。
+// 该分支 test/ 下零覆盖，1511 条单测全绿也测不到。
+test('watch_ack：Gitee notfound 失败路径不能抛 ReferenceError', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('gitee-ack-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ schemaVersion: 1, watchers: {
+    'gitee:acme/x#S1': { id: 'gitee:acme/x#S1', repo: 'acme/x', sessionId: 'S1', kind: 'issue',
+      enabled: true, intervalSec: 60, provider: 'gitee', seen: {}, cursor: null, filters: {} },
+  } }), 'utf8')
+  const mod = await import('../lib/index.js?gitee-ack=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const ack = bag.find((t) => t.name === 'watch_ack')
+  // 不带 gitee: 前缀 —— 与 watch_status 输出的 repo 形式一致（B5）
+  await assert.doesNotReject(
+    () => ack.execute({ repo: 'acme/x', number: 1, format: 'json' }),
+    'Gitee ack 失败必须返回结构化错误，不能抛异常',
+  )
+  const j = JSON.parse(String(await ack.execute({ repo: 'acme/x', number: 1, format: 'json' })))
+  assert.equal(j.ok, false, 'ack 失败要报 ok:false')
+  assert.ok(j.failed && String(j.failed.number) === '1', '要说清是哪个编号失败')
+})
+
+// B2：watch_status 过滤掉全部 PR 守后回「没有守」，与「真的没有守」无法区分。
+// 设计上 PR 守归 watch_pr_status 管（水位语义不同），但**没有任何地方告诉用户这件事**。
+test('watch_status：只有 PR 守时必须提示去 watch_pr_status', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('pr-only-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  writeFileSync(join(dir, 'watchers.json'), JSON.stringify({ schemaVersion: 1, watchers: {
+    'pr:acme/y#S1': { id: 'pr:acme/y#S1', repo: 'acme/y', sessionId: 'S1', kind: 'pr',
+      enabled: true, intervalSec: 60, provider: 'github', seenComments: {} },
+  } }), 'utf8')
+  const mod = await import('../lib/index.js?pr-only=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const status = bag.find((t) => t.name === 'watch_status')
+  const text = String(await status.execute({}))
+  assert.ok(text.includes('PR 守'), '只有 PR 守时必须说出来，实际：' + text.slice(0, 80))
+  assert.ok(text.includes('watch_pr_status'), '要指路到正确的工具')
+  const j = JSON.parse(String(await status.execute({ format: 'json' })))
+  assert.equal(j.prWatchersOnly, 1, 'json 要带上 PR 守的数量')
+  assert.ok(typeof j.hint === 'string' && j.hint.length > 0, 'json 要带 hint')
+})
