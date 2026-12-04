@@ -4051,3 +4051,59 @@ test('receiptState：会话在跑报 delivered-working，空闲才报 delivered-
   const acked = { lastWake: '2026-12-04T11:50:00Z', lastAcked: { at: '2026-12-04T11:55:00Z' } }
   assert.equal(receiptState(acked, now, 'running').state, 'acked', '已回执就是 acked，不再看会话状态')
 })
+
+// ── ReDoS 护栏：两条被双盲 A 组打穿的路径（2026-12-04）──────────────
+// 这是第六次修同一个护栏。前几次我都在补枚举，这次两个缺口是：
+//   ① 原子白名单漏了点号 —— (.+)+q 被判安全，43 字符 subject 阻塞 79828ms
+//   ② {n} 分支只看 innerUnbounded，漏了内层冒泡的 innerBareQuant ——
+//      ((a+)){4}q 放行，而 ((a+))+b 能拦（两条分支判据不一致）
+test('isUnsafePattern：点号原子与多重括号都拦得住', async () => {
+  const { isUnsafePattern } = await import('../lib/watch.js')
+  // ① 点号能匹配任意长度，不是锚点
+  for (const pat of ['(.+)+q', '(.+)*x', '(.*)+z', '(..+)+y']) {
+    assert.ok(isUnsafePattern(pat), '点号构成的嵌套量词必须拦：' + pat)
+  }
+  // ② 多重括号 + {n}：内层冒泡必须被 {n} 分支看见
+  for (const pat of ['((a+)){4}q', '(((a+))){3}z', '((\\w+)){4}!']) {
+    assert.ok(isUnsafePattern(pat), '多重括号的 {n} 重复必须拦：' + pat)
+  }
+  // 正常写法仍要放行，不能因为收紧而误杀
+  for (const pat of ['repo:acme/.*', 'issue-\\d+', 'v\\d+\\.\\d+\\.\\d+', '(ab+){3}', '(?:#\\d+)+']) {
+    assert.equal(isUnsafePattern(pat), null, '安全写法被误伤：' + pat)
+  }
+})
+
+// ── ReDoS：双盲 A 组 2026-12-04 打穿的两条路径 ────────────────────
+// 这是第六次修同一个护栏。前几次我都在补枚举，这次两个缺口都是「判据只看了一部分」：
+//   ① 原子白名单漏了点号 → (.+)+q 放行，43 字符 subject 实测阻塞 79828ms
+//   ② 外层多包一层括号 → ((a+)){4}q 放行，而 ((a+))+b 能拦（两条分支判据不一致）
+//
+// 修法不再堆内联正则，而是抽成 groupHasNoLiteralAnchor 并单独测它：
+// 「剥掉变长原子后还剩不剩定长锚点」。
+test('ReDoS：点号与多重括号都必须拦，正常规则仍放行', async () => {
+  const { isUnsafePattern } = await import('../lib/watch.js')
+  // ① 点号能匹配任意长度，不是锚点
+  for (const pat of ['(.+)+q', '(..+)+y', '(.*)+z']) {
+    assert.ok(isUnsafePattern(pat), '点号构成的嵌套量词必须拦：' + pat)
+  }
+  // ② 多包一层括号不能让判据失效
+  for (const pat of ['((a+)){4}q', '(((a+))){3}z', '((\\w+)){4}!']) {
+    assert.ok(isUnsafePattern(pat), '多重括号的重复必须拦：' + pat)
+  }
+  // 真实规则形态必须放行，不能因为收紧而误杀
+  for (const pat of ['repo:acme/.*', 'issue-\\d+', 'v\\d+\\.\\d+\\.\\d+', '(ab+){3}', '(?:#\\d+)+', '(feat|fix)+']) {
+    assert.equal(isUnsafePattern(pat), null, '安全写法被误伤：' + pat)
+  }
+})
+
+test('groupHasNoLiteralAnchor：剥掉变长原子后剩不下锚点才算危险', async () => {
+  const { groupHasNoLiteralAnchor } = await import('../lib/watch.js')
+  // 没有锚点（危险）：全是变长原子或单个字母
+  for (const body of ['x+', '\\w+', '\\d+', '[a-z]+', '.+', '(a+)', '((a+))']) {
+    assert.equal(groupHasNoLiteralAnchor(body), true, '应判无锚点：' + body)
+  }
+  // 有锚点（安全）：两个以上定长字符，或一个符号
+  for (const body of ['ab+', 'issue-\\d+', '#\\d+']) {
+    assert.equal(groupHasNoLiteralAnchor(body), false, '应判有锚点：' + body)
+  }
+})

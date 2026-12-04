@@ -32,6 +32,26 @@ const route = bag.find((t) => t.name === 'hub_route')
 assert.ok(route, 'hub_route 没注册出来 —— lib/index.js 的装配变了')
 const tag = process.argv[2]
 const count = Number(process.argv[4]) || 10
+// 每次写都必须**确认真的落盘了**。
+//
+// 原来这里只 await 不检查回执 —— 于是锁超时（3 秒预算耗尽）导致写失败时，
+// worker 照样退出码 0，测试只能从「最后少了几条」反推，看不到失败原因，
+// 排查时容易误判成「锁被击穿」而不是「锁等不到就快速失败」。
+// 现在把 recorded:false 直接暴露成非零退出码，现场一眼可读。
+let writeFailures = 0
 for (let i = 0; i < count; i += 1) {
-  await route.execute({ subject: 'p' + tag + '-' + i, rules: [], candidates: [] })
+  const subject = 'p' + tag + '-' + i
+  const raw = await route.execute({ subject, rules: [], candidates: [], format: 'json' })
+  let parsed = null
+  try { parsed = JSON.parse(String(raw)) } catch { parsed = null }
+  // recorded === false 表示「这次没落盘」。不抛异常，只记账 —— 让测试能一次性看到全部失败项。
+  if (!parsed || parsed.recorded === false) {
+    writeFailures += 1
+    process.stderr.write('WRITE_NOT_RECORDED subject=' + subject
+      + ' reason=' + String((parsed && (parsed.receipt || parsed.message)) || 'unknown') + '\n')
+  }
+}
+if (writeFailures > 0) {
+  process.stderr.write('TOTAL_NOT_RECORDED=' + writeFailures + '/' + count + '\n')
+  process.exitCode = 3
 }

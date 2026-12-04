@@ -1206,3 +1206,33 @@ test('resolveTarget：多条 default 只认第一条（幂等，不追后者）'
   })
   assert.equal(r.targetSessionId, 's1', '第一条 default 生效，后面的不该覆盖它')
 })
+
+// ── explicit 的优先级必须与它在数组里的位置无关（双盲 B 组 2026-12-04 Blocker）──
+// 原来 explicit 与 pattern 混在同一个 for 里「首个命中即 return」：
+// pattern 排在前面就赢，explicit 写在后面**永远不会被求值** ——
+// 而工具描述明说「explicit 优先级最高」。两句话互相矛盾。
+//
+// 后果不是文案问题：Hub 预设把「人工指定的会话」排在规则表后面时，
+// A 项目的事件会被送进 B 会话，而 A 侧没有任何留痕。
+test('resolveTarget：explicit 排在第几位都要赢（不能被前面的 pattern 截胡）', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  const P = { kind: 'pattern', match: 'repo:acme', sessionId: 'sess-P' }
+  const E = { kind: 'explicit', sessionId: 'sess-E' }
+  const run = (rules) => resolveTarget({ subject: 'repo:acme', rules, candidates: ['sess-P', 'sess-E'] })
+
+  const a = run([P, E])
+  assert.equal(a.targetSessionId, 'sess-E', 'explicit 写在 pattern 后面也必须赢')
+  assert.equal(a.reason, 'explicit')
+
+  const b = run([E, P])
+  assert.equal(b.targetSessionId, 'sess-E', 'explicit 写在前面时同样赢')
+
+  assert.equal(a.targetSessionId, b.targetSessionId, '两种顺序必须给出同一个结果')
+
+  // 没有 explicit 时，pattern 仍然正常命中
+  assert.equal(run([P]).targetSessionId, 'sess-P')
+
+  // explicit 的 sessionId 是空白串 = 没写，不能因为它在前面就吃掉一切
+  const blank = run([{ kind: 'explicit', sessionId: '   ' }, P])
+  assert.equal(blank.targetSessionId, 'sess-P', '空白 sessionId 的 explicit 必须被忽略并回落')
+})

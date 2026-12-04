@@ -1015,3 +1015,18 @@ test('全局新建缺 sessions catalog 时显示真实错误且不伪造可建�
   await submit.props.onClick({ preventDefault() {} })
   assert.equal(writes.includes('/session-superagent/watch'), false)
 })
+
+// ── 服务端算出来的东西，前端必须真的用上 ─────────────────────────
+// 2.0.79 加了 scanStaleTickets 并在投影里输出 staleTickets，但 client.js 一直没读它：
+// 算了不用 = 没做。用户看不到，面板上卡住的 Ticket 和正在跑的长得一样。
+// 这条断言钉住「投影字段必须被前端消费」，防止以后再加字段又忘了接。
+test('面板必须消费投影里的 staleTickets（算了不用等于没做）', async () => {
+  const { readFileSync } = await import('node:fs')
+  const client = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.ok(client.includes('staleTickets'), 'client.js 必须读取投影的 staleTickets 字段')
+  assert.ok(client.includes('staleById'), '必须建成查表，否则每行都要线性扫')
+    assert.ok(client.includes('const stageProps = (status, ticketId)'), 'stageProps 必须接受 ticketId 才能查到陈旧项')
+  assert.ok(client.includes('staleReason'), '陈旧原因要透传到 UI，不能只标一个颜色')
+  // 陈旧要优先于原状态：否则 ended 会盖掉「其实卡住了」
+  assert.ok(client.includes("stale: true"), '陈旧标记要能被下游识别')
+})

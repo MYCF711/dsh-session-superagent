@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.80'
+    const CLIENT_VERSION = '2.0.81'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -1947,14 +1947,27 @@ window.__ModuleLoader__.load({
       const ticketRows = Array.isArray(records.records) ? records.records : []
       const healthRows = Array.isArray(deployment.health) ? deployment.health : []
       const outboxRows = Array.isArray(outbox.records) ? outbox.records : []
+      // 陈旧 Ticket 扫描结果。服务端 2.0.79 就产出了 staleTickets，但面板一直没消费 ——
+      // 算了不用等于没做，用户根本看不到。这里补上（纯前端读取，不改服务端任何判定）。
+      const staleRows = Array.isArray(source.staleTickets) ? source.staleTickets : []
+      const staleById = new Map()
+      for (const row of staleRows) {
+        if (row && row.ticketId) staleById.set(String(row.ticketId), row)
+      }
       const [ticketFilter, setTicketFilter] = useState('all')
       const [selectedTicketId, setSelectedTicketId] = useState(null)
       const selectedTicket = ticketRows.find((record) => record && record.id === selectedTicketId) || null
       const visibleTickets = ticketFilter === 'all' ? ticketRows : ticketRows.filter((record) => record && record.status === ticketFilter)
-      const stageProps = (status) => status === 'assigned'
-        ? { state: 'ongoing', icon: 'refresh' }
-        : status === 'waiting' ? { state: 'warning', icon: 'clock' }
-          : status === 'ended' ? { state: 'idle', icon: 'stop' } : { state: 'idle', icon: 'inbox' }
+      // 陈旧优先于原状态：卡了 3 小时的 running 比「正在跑」更该被看见。
+      // 文案直接复用服务端算好的 reason，前端不重新组织措辞（避免两处说法不一致）。
+      const stageProps = (status, ticketId) => {
+        const stale = ticketId ? staleById.get(String(ticketId)) : null
+        if (stale) return { state: 'warning', icon: 'clock', stale: true, staleReason: stale.reason || '' }
+        return status === 'assigned'
+          ? { state: 'ongoing', icon: 'refresh' }
+          : status === 'waiting' ? { state: 'warning', icon: 'clock' }
+            : status === 'ended' ? { state: 'idle', icon: 'stop' } : { state: 'idle', icon: 'inbox' }
+      }
       const actionButtons = (ticketId, status) => {
         // ticket-state：只有 ended 才能被显式人类 resume；已结束的执行不再 stop。
         const canResume = Boolean(ticketId && status === 'ended' && available('resume'))
@@ -1982,7 +1995,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dt-page-head' },
               h(Btn, { variant: 'ghost', size: 'sm', icon: h(Icon, { name: 'chevron-left' }), 'aria-label': copy.back, onClick: () => setSelectedTicketId(null) }, copy.back),
               h('h1', { className: 'dt-title' }, selectedTicket.id),
-              h(StageMark, { ...stageProps(selectedTicket.status), label: modularState(selectedTicket.status, copy) })),
+              h(StageMark, { ...stageProps(selectedTicket.status, selectedTicket.id), label: modularState(selectedTicket.status, copy) })),
             h(KeyValues, { rows: [
               [copy.currentTicket, h('span', { className: 'dt-mono' }, selectedTicket.id)],
               ['Thread', h('span', { className: 'dt-mono' }, modularValue(selectedTicket.threadKey, copy))],
@@ -2008,7 +2021,7 @@ window.__ModuleLoader__.load({
                 : h('ul', { className: 'dt-list' }, visibleTickets.map((record, index) => {
                   const ticketId = record && record.id
                   return h('li', { key: ticketId || index, className: 'dt-row dt-ticket', 'data-state': record && record.status === 'assigned' ? 'ongoing' : 'idle' },
-                    h('div', { className: 'dt-ticket-stage' }, h(StageMark, { ...stageProps(record && record.status), label: modularState(record && record.status, copy) })),
+                    h('div', { className: 'dt-ticket-stage' }, h(StageMark, { ...stageProps(record && record.status, record && record.id), label: modularState(record && record.status, copy) })),
                     h('div', { className: 'dt-ticket-body' },
                       h('div', { className: 'dt-row-title' },
                         h('button', { type: 'button', className: 'dt-open', 'aria-label': ticketId || copy.unknown, onClick: () => setSelectedTicketId(ticketId) }, ticketId || copy.unknown)),
@@ -2446,7 +2459,11 @@ window.__ModuleLoader__.load({
     const receiptText = (w) => {
       const r = w && w.receipt
       if (!r || !r.state) return ''
+      // delivered-working：目标会话**在跑**，说明它收到了、正在干 —— 别催。
+      // 2.0.80 服务端就拆出了这一档，但面板一条文案都没有，等于白拆（双盲 B 组实测）。
+      if (r.state === 'delivered-working') return '已投递 · 对方正在处理 ' + ageText(r.since)
       if (r.state === 'delivered-waiting') return '已投递 · 等待回复 ' + ageText(r.since)
+      if (r.state === 'acked') return r.since ? '已回复 ' + ageText(r.since) : '已回复'
       if (r.state === 'not-delivered') return '未送达'
       return ''
     }

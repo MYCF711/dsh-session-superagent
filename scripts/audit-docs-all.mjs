@@ -133,5 +133,37 @@ for (const [label, list] of [
   }
 }
 
+// ── 数量校验：**描述当前状态**的文档里写的「N 个工具 / N 条路由」必须等于代码真实数量 ──
+//
+// 双盲 B 组 2026-12-04 指出：`docs/01-架构.md` 长期写「11 个工具 + 6 条路由」，
+// 实际是 15 / 16，而本脚本只核**名字**不核**数量**，于是一路绿过。
+//
+// 范围限定很重要：`docs/报告-*` 与 `official-decomp/` 是**历史快照**，
+// 里面的「8 个工具」说的是当时的情况，不是对当前状态的声明 —— 拿它跟今天比是误报。
+const CURRENT_STATE_DOCS = [
+  'README.md', 'MAINTENANCE.md', 'AGENTS.md', 'docs/01-架构.md',
+  'docs/设计-Hub三栏UI.md', 'docs/json-契约.md',
+]
+const wantToolCount = tools.size
+const wantRouteCount = routes.size
+const badCounts = []
+for (const rel of CURRENT_STATE_DOCS) {
+  let text = ''
+  try { text = readFileSync(join(root, rel), 'utf8') } catch { continue }
+  for (const m of text.matchAll(/(\d{1,3})\s*个\s*工具/g)) {
+    if (Number(m[1]) !== wantToolCount) badCounts.push(rel + ' 写「' + m[1] + ' 个工具」→ 实际 ' + wantToolCount)
+  }
+  for (const m of text.matchAll(/(\d{1,3})\s*条\s*(?:HTTP\s*)?路由/g)) {
+    if (Number(m[1]) !== wantRouteCount) badCounts.push(rel + ' 写「' + m[1] + ' 条路由」→ 实际 ' + wantRouteCount)
+  }
+}
+if (badCounts.length === 0) {
+  console.log('PASS 当前状态文档的工具/路由数与代码一致（' + wantToolCount + ' 工具 / ' + wantRouteCount + ' 路由）')
+} else {
+  failed = true
+  console.log('FAIL 当前状态文档的工具/路由数与代码不符（' + badCounts.length + ' 处）：')
+  for (const item of badCounts.slice(0, 12)) console.log('  ' + item)
+}
+
 // 字段名只提示：文档里的普通英文单词也会落到这里
 if (failed) process.exitCode = 1
