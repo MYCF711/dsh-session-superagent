@@ -166,7 +166,8 @@
     "root": {
       "schemaVersion": "stable",
       "count": "stable",
-      "entries": "stable"
+      "entries": "stable",
+      "decisionStats": "optional"
     },
     "entries": {
       "subject": "stable",
