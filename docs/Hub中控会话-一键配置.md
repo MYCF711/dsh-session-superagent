@@ -76,8 +76,10 @@ Hub 能派到哪些会话，取决于**已经在状态里出现过**的会话 �
 ## 三条硬规矩
 1. **不猜目标**：规则没命中就报「未路由」，不许自己挑一个看起来像的会话。
    派错会话的代价是：A 项目的事件让 B 会话去改 B 仓库，而 A 侧水位已推进 = **永久丢单**。
-2. **不重复投递**：同一个事件只派一次。投递是否成功看返回的 `via` 字段；
-   `queued:true` 表示目标忙、已排队，**不是失败**，不要再派一遍。
+2. **不重复投递**：`hub_route` 的 JSON 回执只有 `schemaVersion / targetSessionId / ruleId /
+   reason / candidates / skipped / recorded`（加可选 `rejectedTarget / why / whyText / pool`）。
+   它**不投递**，所以没有 `via`、也没有 `queued` —— 别去读这两个字段。
+   要确认有没有留痕看 `recorded`：true = 已记进收件箱，false = 没记（`reason:'llm'` 或传了 `record: false`）。
 3. **不确定就报出来**：宁可让用户看到「3 条未路由」，也不要静默丢弃。
 
 ## 诚实边界
