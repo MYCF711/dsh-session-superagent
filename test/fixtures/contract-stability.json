@@ -241,5 +241,48 @@
       "nextAt": "optional",
       "lastError": "optional"
     }
+  },
+  "watch_pr_start": {
+    "root": {
+      "schemaVersion": "stable",
+      "ok": "stable",
+      "repo": "stable",
+      "provider": "stable",
+      "sessionId": "stable",
+      "id": "stable",
+      "kind": "stable",
+      "intervalSec": "stable",
+      "seenComments": "stable",
+      "updated": "optional",
+      "audit": "optional",
+      "adversarialAudit": "optional",
+      "auditMode": "optional",
+      "observe": "optional",
+      "activeHours": "optional",
+      "flags": "optional",
+      "repos": "optional"
+    }
+  },
+  "watch_pr_stop": {
+    "root": {
+      "schemaVersion": "stable",
+      "ok": "stable",
+      "id": "stable",
+      "repo": "stable"
+    }
+  },
+  "watch_pr_ack": {
+    "root": {
+      "schemaVersion": "stable",
+      "ok": "stable",
+      "id": "stable",
+      "repo": "stable",
+      "provider": "stable",
+      "pr": "stable",
+      "before": "stable",
+      "seenCommentId": "stable",
+      "moved": "stable",
+      "error": "optional"
+    }
   }
 }

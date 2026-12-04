@@ -165,3 +165,45 @@ test('新登记的 hub_route / hub_inbox / sat_presets / watch_pr_status 字段�
       'watch_pr_status.watchers[] 字段变了：' + Object.keys(prStatus.watchers[0]).join(','))
   }
 })
+
+// ── 三个 PR 工具也要有契约（双盲 B 组 2026-12-04 M5）──────────────
+//
+// docs/json-契约.md 开篇承诺「除 repo_here 与 github 外的工具都支持 format:json」
+// （即 13 个），但 watch_pr_start / watch_pr_stop / watch_pr_ack 三个**没有契约章节**，
+// 清单里也没有条目。按清单写严格校验的适配层，在 PR 守这条线上完全失去依据。
+test('watch_pr_start / watch_pr_stop / watch_pr_ack 的字段必须登记且被核对', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('pr-contract-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const mod = await import('../lib/index.js?prcontract=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: 'S1' }), get: () => ({ id: 'S1', status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const byName = (name) => bag.find((t) => t.name === name)
+  const parse = async (name, args) => JSON.parse(String(await byName(name).execute({ ...args, format: 'json' })))
+
+  const started = await parse('watch_pr_start', { repo: 'acme/p' })
+  assert.ok(sameSetWithOptional(Object.keys(started),
+    Object.keys(manifest.watch_pr_start.root), manifest.watch_pr_start.root),
+    'watch_pr_start 字段变了：' + Object.keys(started).join(','))
+
+  const stopped = await parse('watch_pr_stop', { repo: 'acme/p' })
+  assert.ok(sameSetWithOptional(Object.keys(stopped),
+    Object.keys(manifest.watch_pr_stop.root), manifest.watch_pr_stop.root),
+    'watch_pr_stop 字段变了：' + Object.keys(stopped).join(','))
+
+  // watch_pr_ack 需要 commentId 才不会去现查网络；离线桩下会走失败路径，
+  // 两条形态都要能核对（成功形态用 before/seenCommentId/moved，失败形态带 error）。
+  const acked = await parse('watch_pr_ack', { repo: 'acme/p', pr: 7, commentId: 1 })
+  assert.ok(sameSetWithOptional(Object.keys(acked),
+    Object.keys(manifest.watch_pr_ack.root), manifest.watch_pr_ack.root),
+    'watch_pr_ack 字段变了：' + Object.keys(acked).join(','))
+})

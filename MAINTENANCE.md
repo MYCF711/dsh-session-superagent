@@ -10,7 +10,7 @@
 | 仓库 | **主仓 `MYCF711/dsh-session-superagent`**（`remote=upstream`）—— 所有 tag / Release / npm 都从这里出 |
 | 实验仓 | `MYCF711/dsh-session-superagent-refactor`（`remote=origin`）—— 模块化房间重构的**历史快照**，停在 `95b5a72`，早已不跟随主线。**不要从这里取版本**。 |
 | npm 包名 | `dsh-session-superagent` |
-| 当前版本 | `2.0.99`（已发布：tag `v2.0.77` / GitHub Release `v2.0.77` / npm `latest=2.0.77`，main CI 双 Node 通过） |
+| 当前版本 | `2.0.99`（已发布：tag `v2.0.99` / GitHub Release `v2.0.99` / npm `latest=2.0.99`，main CI 双 Node 通过） |
 | 上游基线 | 上游 `MYCF711/dsh-session-superagent` 的 `0.11.0` 是**分叉起点**，不是当前能力上限 |
 | 形态 | DSH 插件：15 个工具 + 16 条路由 + 客户端面板与状态栏圆环 |
 | 目标宿主 | DeepSeek Harness `>=0.2.2-rc.1 <0.3.0-0`；Node ≥ 22.19；需已登录 `gh` CLI |
@@ -29,12 +29,12 @@
 
 | 资产 / 验证 | 当前结果 |
 |---|---|
-| 全量单测 | **1528/1528，exit 0**；隔离 preflight 41 PASS + 3 SKIP。新增右栏入口「宿主服务晚到必须补注册 definition、注册失败头部禁用」两条回归（2.0.0 真机点击报 no tab type registered），以及 Cordis 未 inject admission 可选服务代理回归 |
+| 全量单测 | **1529/1529，exit 0**；隔离 preflight 41 PASS + 3 SKIP。新增右栏入口「宿主服务晚到必须补注册 definition、注册失败头部禁用」两条回归（2.0.0 真机点击报 no tab type registered），以及 Cordis 未 inject admission 可选服务代理回归 |
 | 房间边界 | **20/20 PASS**；UI audit **11/11** |
 | Outbox | 同进程单飞、跨进程租约、热重载共享 flush、不同 Ticket 排队、attempts 栅栏均有回归 |
 | 生产接线 | worker/inline、bot/系统事件、ack 操作 ID、watcher 世代、marker 分页、执行模式切换已定向复验 |
 | 草稿 | revision 乐观锁 + 旧值 409；前端保留另一标签页未保存文本 |
-| 隔离 preflight / 实例 | **exit 0：41 PASS + 3 个预期 SKIP**；`session-ui-review-preflight.log`。profile 缺失/断链/陈旧均 0；2.0.0 headless 实例 `watch_start`、重挂 interval、12 工具通过 |
+| 隔离 preflight / 实例 | **exit 0：41 PASS + 3 个预期 SKIP**；`session-ui-review-preflight.log`。profile 缺失/断链/陈旧均 0；2.0.0 headless 实例 `watch_start`、重挂 interval、工具注册通过 |
 | CI 预验 / PR CI | Node **22.23.5** 按 CI 命令跑 fast preflight：**1415/1415、39 项检查 exit 0**，UI/docs 通过；`session-ui-node22-preflight.log`。Node **24.20.0** 已跑完整 preflight。GitHub PR [#2](https://github.com/MYCF711/dsh-session-superagent-refactor/pull/2) 初始 head `d356156` 的 Node 22/24 CI 均 pass（run `45170097802`）；最新 head 以 PR checks 为准 |
 | 双盲 Debug | task-20 核心重试：25 个真实 HTTP、10 类跨会话写 403、状态哈希不变、公开回归 19/19，**0 findings**；`session-ui-blind-core-retry/REPORT.md`。task-21 UI 原四项复核全部 CLOSED，独立 18/18；`session-ui-blind-ui/REPORT-RECHECK.md` |
 | UI | 新导航真实 Chromium **18/18，exit 0**；旧中栏缺席、会话隔离、全局新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过；`session-ui-review-final-v3/`。**用户已确认整版 UI；实验仓 PR [#2](https://github.com/MYCF711/dsh-session-superagent-refactor/pull/2)** |

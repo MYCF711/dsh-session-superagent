@@ -150,7 +150,9 @@ const badCounts = []
 for (const rel of CURRENT_STATE_DOCS) {
   let text = ''
   try { text = readFileSync(join(root, rel), 'utf8') } catch { continue }
-  for (const m of text.matchAll(/(\d{1,3})\s*个\s*工具/g)) {
+  // 覆盖「15 个工具」「12 工具」「15 个内置工具」等写法；
+  // 排除「工具数」「工具名」这类不是数量的词。
+  for (const m of text.matchAll(/(?<![0-9])(\d{1,3})\s*个?\s*工具(?!数|名|集)/g)) {
     if (Number(m[1]) !== wantToolCount) badCounts.push(rel + ' 写「' + m[1] + ' 个工具」→ 实际 ' + wantToolCount)
   }
   for (const m of text.matchAll(/(\d{1,3})\s*条\s*(?:HTTP\s*)?路由/g)) {

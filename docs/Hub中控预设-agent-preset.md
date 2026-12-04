@@ -101,7 +101,7 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
       name: '@deepseek-ai/dsh-agent-preset'
       disabled: !!js "!ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-web-app')"
       config:
-        id: hub
+        id: superagent
         name: SuperAgent
         order: 5
         plugins:
@@ -193,7 +193,7 @@ Hub 会话可以用 `github` 工具发评论（需 `confirm: true`）。分派�
   → 与上文「22 个工具零执行类」互为独立佐证。
 - 宿主装配冒烟 `node scripts/smoke-mount.mjs` 通过：**2.0.55，14 工具，16 路由**
   （`watch_*` 全套 + `hub_route` / `hub_inbox` + `github` / `repo_here`）。
-- 契约测试 **17/17**（含白名单 `ALLOWED` 11 项 + `cordis:group`；另点名 8 个高危包）。
+- 契约测试**全部通过**（含白名单 `ALLOWED` 11 项 + `cordis:group`；另点名 8 个高危包）。
 - 三种注入由维护者亲手复现、逐条变红：`disabled` 去掉 `!`、加 `tool-web`、删 `persona` 行。
 
 **未验证**：
