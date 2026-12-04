@@ -4168,3 +4168,27 @@ test('hub_inbox：读路径也要夹 50，与写入侧口径一致', async () =>
   assert.equal(j.entries.length, 50, '盘上 60 条时读路径只能给 50 条，实际 ' + j.entries.length)
   assert.equal(j.entries[j.entries.length - 1].subject, 's59', '保留的应是最新那批')
 })
+
+// ── 坏时间戳不该让整条记录消失（双盲 A 组 2026-12-04 Medium）────────
+// 原来写的是 `Date.parse(String(t.updatedAt || t.createdAt || ''))` —— `||` 只挡空值。
+// `updatedAt: 'not-a-date'` 是非空真值，被判成「有值」，随后 parse 得 NaN，整条被跳过。
+// 后果是**陈旧项漏报**：它卡了 5 小时，面板上却什么都不显示。
+// 坏字段只该让它退回到下一个可用来源，不该让整条记录消失。
+test('scanStaleTickets：updatedAt 非法时必须回退 createdAt，不能整条跳过', async () => {
+  const { scanStaleTickets } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-04T12:00:00Z')
+  const fiveHoursAgo = new Date(now - 5 * 3600 * 1000).toISOString()
+  // 五种「updatedAt 不可用」都要能回退到 createdAt
+  for (const fields of [
+    { updatedAt: 'not-a-date', createdAt: fiveHoursAgo },
+    { updatedAt: '', createdAt: fiveHoursAgo },
+    { updatedAt: null, createdAt: fiveHoursAgo },
+    { createdAt: fiveHoursAgo },
+  ]) {
+    const r = scanStaleTickets([{ id: 'T', status: 'assigned', ...fields }], now)
+    assert.equal(r.length, 1, 'updatedAt=' + JSON.stringify(fields.updatedAt) + ' 时应回退 createdAt 并报出')
+    assert.ok(r[0].sinceMs >= 4.9 * 3600 * 1000, '龄期应约 5 小时，实际 ' + r[0].sinceMs)
+  }
+  // 两个都不可用时，不报（没有可用龄期，不能瞎猜）
+  assert.deepEqual(scanStaleTickets([{ id: 'T', status: 'assigned', updatedAt: 'x', createdAt: 'y' }], now), [])
+})
