@@ -4345,3 +4345,26 @@ test('watch_status：只有 PR 守时必须提示去 watch_pr_status', async () 
   assert.equal(j.prWatchersOnly, 1, 'json 要带上 PR 守的数量')
   assert.ok(typeof j.hint === 'string' && j.hint.length > 0, 'json 要带 hint')
 })
+
+// ── labels 传字符串不能被静默丢弃（双盲 B 组 2026-12-04 Major）─────────
+// `list()` 原来只认数组，`labels: "bug"` 被静默丢成空数组 ——
+// 用户以为只收 bug 标签的 issue，实际在收**全部**，而且回执和面板都不提。
+// 这比报错更糟：报错至少知道错了。
+//
+// 但 `trustedBots` 必须保持严格：它是「放宽」开关（让哪些机器人绕过 skipBots），
+// 猜错方向会放行不该放行的对象。两个方向要区别对待。
+test('normalizeFilters：labels 容错字符串，trustedBots 保持严格', async () => {
+  const { normalizeFilters } = await import('../lib/watch.js')
+  // 容错侧：字符串与逗号分隔都要能用
+  assert.deepEqual(normalizeFilters({ labels: 'bug' }).labels, ['bug'], '单值字符串不能被丢掉')
+  assert.deepEqual(normalizeFilters({ labels: 'bug, p1' }).labels, ['bug', 'p1'], '逗号分隔要切开')
+  assert.deepEqual(normalizeFilters({ ignoreLabels: 'wontfix' }).ignoreLabels, ['wontfix'])
+  assert.deepEqual(normalizeFilters({ allowAuthors: '@alice' }).allowAuthors, ['alice'])
+  // 数组仍然照旧
+  assert.deepEqual(normalizeFilters({ labels: ['bug', 'p1'] }).labels, ['bug', 'p1'])
+  // 完全非法的类型仍不炸
+  assert.deepEqual(normalizeFilters({ labels: 123 }).labels, [])
+  // 严格侧：trustedBots 是非数组一律空（保守，不放行任何机器人）
+  assert.deepEqual(normalizeFilters({ trustedBots: 'not-an-array' }).trustedBots, [], 'trustedBots 不能容错')
+  assert.deepEqual(normalizeFilters({ trustedBots: ['@a[bot]'] }).trustedBots, ['a[bot]'])
+})

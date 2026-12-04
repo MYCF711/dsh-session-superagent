@@ -129,5 +129,78 @@
       "at": "stable",
       "labelNote": "stable"
     }
+  },
+  "hub_route": {
+    "root": {
+      "schemaVersion": "stable",
+      "targetSessionId": "stable",
+      "ruleId": "stable",
+      "reason": "stable",
+      "candidates": "stable",
+      "skipped": "stable",
+      "recorded": "stable",
+      "rejectedTarget": "optional",
+      "why": "optional",
+      "whyText": "optional",
+      "pool": "optional"
+    },
+    "skipped": {
+      "ruleId": "stable",
+      "reason": "stable"
+    }
+  },
+  "hub_inbox": {
+    "root": {
+      "schemaVersion": "stable",
+      "count": "stable",
+      "entries": "stable"
+    },
+    "entries": {
+      "subject": "stable",
+      "reason": "stable",
+      "at": "stable",
+      "why": "optional",
+      "whyText": "optional"
+    }
+  },
+  "sat_presets": {
+    "root": {
+      "schemaVersion": "stable",
+      "ok": "stable",
+      "source": "stable",
+      "sources": "stable",
+      "presets": "stable",
+      "partial": "stable",
+      "note": "optional"
+    },
+    "presets": {
+      "id": "stable",
+      "name": "experimental",
+      "description": "experimental",
+      "source": "experimental"
+    }
+  },
+  "watch_pr_status": {
+    "root": {
+      "schemaVersion": "stable",
+      "session": "stable",
+      "watchers": "stable"
+    },
+    "session": {
+      "id": "stable",
+      "used": "stable",
+      "cap": "stable",
+      "capped": "stable"
+    },
+    "watcher": {
+      "repo": "stable",
+      "provider": "stable",
+      "sessionId": "stable",
+      "enabled": "stable",
+      "intervalSec": "stable",
+      "seenComments": "stable",
+      "lastPoll": "optional",
+      "lastError": "optional"
+    }
   }
 }
