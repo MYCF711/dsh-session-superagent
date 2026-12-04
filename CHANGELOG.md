@@ -2,6 +2,92 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.0.73] - 2026-12-04
+
+### 取经：发现 DSH 生态里已有四个直接竞品
+
+goal 主线③要求「持续调研热门 superagent 产品」。这轮把搜索范围从「外部产品」
+扩到**本宿主生态**，结果发现了之前完全不知道的情况。
+
+| 项目 | star | 与我们什么关系 |
+|---|---|---|
+| sisyphuslabs/dori-superagent | 280 | 主动式多会话 harness |
+| **HiSeax/dsh-windows-superagent** | **142** | **架构几乎与我们 Hub 一致** |
+| gluztm/dsh-chief | 116 | 编排 + 跨会话记忆 + DAG + 成本控制 |
+| LittleChenLiya/teamlead | 69 | **前身就叫 `dsh-superagent`** |
+
+写进 `docs/取经-DSH生态直接竞品.md`。
+
+#### 最有价值的一条：它和我们是同一套架构
+
+`dsh-windows-superagent` 的流程写着 **Source → Eval → Ticket → Executor → Report** ——
+和我们 Hub 是同一个设计，连术语都撞。
+
+**这说明我们的抽象方向是对的**：独立收敛到同一套概念，不是我们拍脑袋。
+
+#### 三条已经对齐，不用改
+
+| 能力 | 我们的状态 |
+|---|---|
+| `doctor` 式自检 | `watch_doctor` 已覆盖且更细（磁盘版本 vs 运行版本、ack 标签、隔离目录） |
+| 本地控制台安全 | `allowedWriteOrigin` **比它更完备**：`sec-fetch-site` 拒绝 cross-site、Origin/Referer 与真实监听地址比对、localhost 只作回环别名且不能跨端口跨协议 |
+| `observe` 只记录档 | 我们有（`enabled` + `observe` 两布尔表达三档） |
+
+#### 两条待拍板（有代价，没擅自做）
+
+| 待办 | 谁付什么代价 |
+|---|---|
+| 把 `observe` 设为**默认** | 竞品默认只记录，我们默认真动手。改成它那样 = **所有现有用户的行为都变**，属于改变既有习惯 |
+| 加执行工具做成「包工头」 | `teamlead` 是「一句话 → 拆任务线 → 起子 agent → 合并」。我们只做分派。要改成那样得给预设加 subagent / 写文件能力，**误判代价从「派错会话」升级成「在错的地方干活」** |
+
+#### 一条被环境挡住（零代价但宿主不支持）
+
+`dsh-windows-superagent` 提到 `ask_user_question` 的 **`timed`（100 秒超时）**：
+无人应答返回 `pending`，回合继续，卡仍可后答。
+
+**这正好解了我一直没解决的问题** —— 官方原型要求「一次只问一个具体问题」，
+我 2.0.60 判断阻塞式提问有代价而没做。它的做法是「问但不阻塞」。
+但 `timed` 是 DSH **0.2.6+** 的参数，本机是 `0.2.2-rc` 代，**核实不了**，本轮不具备条件。
+宿主升级后这条就是纯零代价（只改 persona 文本）。
+
+### Fixed：双盲 C 组最后两条 Low
+
+#### ① 收件箱两处排序判据不一致
+
+`pushUnrouted` 用 `String(at).localeCompare`，`mergeUnrouted` 用 `Date.parse`。
+
+全仓 `at` 都是 `toISOString()` 生成，字符串序恰好等于时间序，所以平时不出事。
+但带偏移的时间会错：
+
+```
+A = '2026-12-03T01:00:00+05:00'   → UTC 20:00（更早）
+B = '2026-12-02T23:00:00Z'        → UTC 23:00（更晚）
+字符串比较：A > B   ← 与实际时间相反
+```
+
+**后果**：超限截断时把「更新的 B」当最旧丢掉，留下更旧的 A。
+改成统一按时间戳比较，解析不出来按更旧处理（与 `mergeUnrouted` 同策略）。
+
+#### ② 纯文本回执看不到规则为什么被跳过
+
+`skippedRules` 只在 `format:"json"` 出现。纯文本下 `missing-match`、
+`nested-quantifier`、`subject-too-long` 三种跳过**完全不可见**，回执与
+「没有任何规则命中」逐字相同。
+
+而 `hub_route` 的实际消费者（预设 agent）多读文本 —— 它会去改一条本来正确的规则。
+
+现在文本也会说：
+
+```
+未路由（unrouted）：候选 S1；跳过了 1 条规则（rule-0:nested-quantifier）；已记进收件箱，不会丢
+```
+
+### 验证
+
+- 全量 **1486/1486**、fail 0（1484 → +2）
+- **注入验证**：排序改回字符串比较 → 测试报「实际留下：A」并失败；还原 → 过
+- 实测文本回执已带跳过原因
+- 文档门禁通过（新增取经文档 1 篇）
 ## [2.0.72] - 2026-12-04
 
 ### Fixed：崩溃后立刻重启是「最常见的场景」，却一直最慢
