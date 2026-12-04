@@ -4192,3 +4192,42 @@ test('scanStaleTickets：updatedAt 非法时必须回退 createdAt，不能整�
   // 两个都不可用时，不报（没有可用龄期，不能瞎猜）
   assert.deepEqual(scanStaleTickets([{ id: 'T', status: 'assigned', updatedAt: 'x', createdAt: 'y' }], now), [])
 })
+
+// ── 跨会话共用 workdir 必须告警（取经 OpenHands，2026-12-04）──────────────
+// OpenHands 明说：「conversations using the same host workspace still share those files;
+// choose separate directories or worktrees to avoid conflicting edits」。
+// 两条守指向同一个 workdir、但唤醒的目标会话不同时，两个会话会同时改同一个目录，
+// 文件互相覆盖，而且事后很难看出是这里造成的。
+//
+// 只告警不阻止：同目录复用是合法用法（顺序派活、共享依赖缓存）。
+// 同会话的多条守不算冲突 —— 同一会话里任务是串行执行的。
+test('watch_start：跨会话共用 workdir 要告警，同会话不告警', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { mkdirSync, rmSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('wd-collide-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  const shared = tempDir('wd-shared-')
+  let who = 'S1'
+  const mod = await import('../lib/index.js?wd-collide=' + Date.now())
+  const bag = []
+  mod.apply({
+    tools: { register: (t) => bag.push(t) },
+    webServer: { register: () => () => {} },
+    get: (n) => (n === 'agents' ? { currentInitiator: () => ({ id: who }), get: (i) => ({ id: i, status: 'idle' }) } : null),
+    effect: (f) => f(), inject: () => {}, on() {},
+  })
+  const start = bag.find((t) => t.name === 'watch_start')
+  // 同一会话里第二条守共用目录：不该告警
+  await start.execute({ repo: 'acme/one', workdir: shared })
+  const sameSession = String(await start.execute({ repo: 'acme/two', workdir: shared }))
+  assert.equal(sameSession.includes('WARN'), false, '同会话共用目录不该告警（任务串行）')
+  // 换一个会话再用同一目录：必须告警
+  who = 'S2'
+  const otherSession = String(await start.execute({ repo: 'acme/three', workdir: shared }))
+  assert.ok(otherSession.includes('WARN'), '跨会话共用目录必须告警，实际：' + otherSession.slice(0, 80))
+  assert.ok(otherSession.includes('同一个目录'), '告警要说清后果')
+  assert.ok(otherSession.includes('isolated'), '告警要给出解法')
+})
