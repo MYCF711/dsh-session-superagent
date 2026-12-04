@@ -3727,3 +3727,53 @@ test('状态写锁：超龄的残留锁必须立刻回收，不能空转几十�
   // 写完之后锁必须已被释放，不能留残留
   assert.equal(existsSync(lockPath), false, '自己持有的锁在 finally 里应被清掉')
 })
+
+// ── 手改 filters 的容错（双盲 A 组 M3）──────────────────────────────
+// `watchers.json` 是**人会手改**的文件（lib/index.js 注释自己这么写）。
+// `normalizeFilters` 对任何输入都不抛，但**读盘路径不经过它** ——
+// 所以有人把 `labels: ["p1"]` 写成 `labels: "p1"` 时，整轮轮询抛 TypeError，
+// 面板显示「异常：(arr || []).map is not a function」，用户完全不知道是自己改错了。
+test('filterReason：filters 被手改成异形时不能抛，字符串按逗号拆', () => {
+  const item = { number: 1, user: { login: 'alice', type: 'User' }, state: 'open', labels: [] }
+  const run = (extra) => {
+    try { return { ok: true, value: filterReason(item, { ...DEFAULT_FILTERS, ...extra }) } }
+    catch (e) { return { ok: false, error: String(e && e.message) } }
+  }
+  // 字符串必须被当成「一个标签」或「逗号分隔的多个标签」，不能抛
+  const s1 = run({ labels: 'p1' })
+  assert.ok(s1.ok, 'labels 是字符串时不能抛：' + s1.error)
+  assert.equal(s1.value, '不在标签白名单: p1', '字符串要能被正确解释成白名单')
+  const s2 = run({ ignoreLabels: 'wontfix' })
+  assert.ok(s2.ok, 'ignoreLabels 是字符串时不能抛：' + s2.error)
+  const s3 = run({ allowAuthors: '@alice' })
+  assert.ok(s3.ok, 'allowAuthors 是字符串时不能抛：' + s3.error)
+  // 数组行为必须完全不变
+  assert.equal(run({ labels: ['p1'] }).value, '不在标签白名单: p1')
+  // 空/异形一律当没配，不抛
+  for (const v of [null, undefined, 123, {}, []]) {
+    const r = run({ labels: v, ignoreLabels: v, allowAuthors: v })
+    assert.ok(r.ok, '异形值不能抛：' + String(v) + ' → ' + r.error)
+    assert.equal(r.value, null, '当没配处理：' + String(v))
+  }
+})
+
+// ── 状态文件不该被内部错误污染（双盲 A 组 M5 / M4）──────────────────
+test('writeState：writeError 不能被序列化进状态文件', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = tempDir('we-')
+  process.env.DSH_SUPERAGENT_STATE = dir
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  const mod = await import('../lib/index.js?we=' + Date.now())
+  // 注入一个「上一次失败」的 writeError，然后正常写
+  mod.__test.writeState({ watchers: {}, writeError: { at: '2026-01-01T00:00:00Z', message: 'boom' } })
+  const disk = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  assert.equal(Object.hasOwn(disk, 'writeError'), false,
+    'writeError 只是内存里的「上次失败」，不该持久化 —— 否则永久粘在状态文件里')
+  // 再写一次也不能冒出来
+  mod.__test.writeState({ watchers: {} })
+  const disk2 = JSON.parse(readFileSync(join(dir, 'watchers.json'), 'utf8'))
+  assert.equal(Object.hasOwn(disk2, 'writeError'), false)
+})
