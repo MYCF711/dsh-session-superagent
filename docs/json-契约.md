@@ -211,6 +211,7 @@
 | `pool` | 可选 |
 | `skippedRules` | 可选 |
 | `droppedByCap` | 可选 |
+| `recordSkippedReason` | 可选 |
 
 **`skipped`**
 
