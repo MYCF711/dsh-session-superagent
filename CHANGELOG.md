@@ -3,6 +3,61 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.96] - 2026-12-05
+
+### Fixed：A 组剩余两条 High —— 状态恢复与写失败口径
+
+#### ① 状态从备份恢复时，`watch_doctor` 承诺的 `.corrupt-*` 从未被创建
+
+`watch_doctor` 说：
+
+> WARN 状态文件坏过一次，已从备份恢复（原文件留在 `.corrupt-*` 里，可人工检查）
+
+实测这条路径**从不创建那个文件**。代码里只有「备份也坏了」那条更罕见的分支才 `rename`。
+
+于是「从备份恢复」这条**更常见**的路径，直接把坏文件覆盖掉了 —— 用户想查「为什么会坏」时什么都找不到，而 doctor 明确告诉他文件在那儿。
+
+**附带一个更实的问题**：`.bak` 是**上一个**版本，所以从备份恢复必定丢掉「最后一次写入」的那条守。原来 doctor 只说「已从备份恢复」，用户看到「我的守少了一条」时得不到任何解释。
+
+**修**：备份恢复分支也留 `.corrupt-*`；doctor 改成说清事实：
+
+> 已从备份恢复 —— **最后一次写入的那条可能丢了**（备份是上一个版本）。坏掉的原文件留在 .corrupt-* 里，可人工检查
+
+#### ② `watch_ack` 写盘失败抛异常，其余 7 个写工具都返回结构化错误
+
+同一类故障，两种对外形态：
+
+| 工具 | 写盘失败时 |
+|---|---|
+| `watch_stop` / `watch_start` / `hub_inbox` / … | `{ok:false, error:"…"}` |
+| **`watch_ack`** | **抛 `OUTBOX_MODULAR_COMMIT_FAILED`** |
+
+调用方拿到的不是一个可读建议，而是一个栈。
+
+**根因是一条真实的设计张力**：outbox 的提交契约是「写不进去就抛」（`commitReceipt` 有意如此，因为它要区分「CAS 冲突可重试」和「磁盘坏了别重试」）。这个设计本身是对的 —— 错的是**工具边界上没有接住它**。
+
+**修**：在 `watch_ack` 的 `ackHost.enqueue` 外包一层，把异常转成 `failed: { number, phase: 'queue', text }`，走与其他工具一致的上报口径。
+
+顺带把 `mutateRuntime` 也改成返回失败而不是抛（非 CAS 冲突时）—— 它与 `writeState` 的契约保持一致，让上层自己决定怎么报。
+
+### 验证
+
+- 全量 **1522/1522**、fail 0（1520 → +2）
+- 新增两条测试，各带双侧注入验证：
+  - 去掉 corrupt rename → 变红「实际目录：watchers.json,watchers.json.bak」
+  - 把 catch 改回 `throw error` → 变红（`doesNotReject` 失败）
+- 实测：`.corrupt-*` 真的被创建；`watch_ack` 回 `ok:false / failed.phase=queue`
+
+### 至此 A 组状态
+
+| 级别 | 总数 | 已修 |
+|---|---|---|
+| Blocker | 2 | 2 |
+| High | 3 | 3 |
+| Medium | 4 | 0（下一批） |
+| Low | 3 | 0（下一批） |
+
+A 组全部 Blocker 与 High 已清零。
 ## [2.0.95] - 2026-12-05
 
 ### Fixed：双盲 B 组（产品契约视角）1 Blocker + 5 High
