@@ -701,7 +701,8 @@ test('/state 投影带 receipt：issue 与 PR 两条路径都要有', async () =
   // 投影代码里两条路径都调用了 receiptState（静态断言，防只改一条）
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
-  const hits = (src.match(/receipt: receiptState\(w\)/g) || []).length
+  // 2.0.80 起 receiptState 多了两个参数（时间 + 会话状态探测），匹配模式相应放宽；仍要求两处。
+  const hits = (src.match(/receipt: receiptState\(w[,)]/g) || []).length
   assert.equal(hits, 2, 'issue 与 PR 两条投影都要带 receipt，实际 ' + hits + ' 处')
 })
 

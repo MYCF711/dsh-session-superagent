@@ -4027,3 +4027,27 @@ test('scanStaleTickets：畸形入参不崩', async () => {
   assert.deepEqual(scanStaleTickets([], NaN), [], 'now 非法时返回空数组')
   assert.deepEqual(scanStaleTickets({}, Date.now()), [])
 })
+
+// ── A3：receiptState 拆「处理中」与「等输入」（取经文档 A3 项）────────
+// 以前这两种都叫 delivered-waiting。面板上「正在跑」和「卡着等你」长得一样，
+// 用户不知道该等还是该动。拆成两档，一句话就能说清。
+//
+// 关键约束：**拿不到会话状态就不猜**，退回旧档位 —— 宁可少说，不能瞎说。
+test('receiptState：会话在跑报 delivered-working，空闲才报 delivered-waiting', async () => {
+  const { receiptState } = await import('../lib/watch.js')
+  const now = Date.parse('2026-12-04T12:00:00Z')
+  const entry = { lastWake: '2026-12-04T11:50:00Z' }
+  // 会话在跑 → 它在干活，别催
+  assert.equal(receiptState(entry, now, 'running').state, 'delivered-working')
+  assert.equal(receiptState(entry, now, 'busy').state, 'delivered-working')
+  assert.equal(receiptState(entry, now, 'RUNNING').state, 'delivered-working', '大小写不敏感')
+  // 会话空闲 → 它在等人，该催的是人
+  assert.equal(receiptState(entry, now, 'idle').state, 'delivered-waiting')
+  // 拿不到状态 → 不猜，退回旧档位
+  assert.equal(receiptState(entry, now, '').state, 'delivered-waiting')
+  assert.equal(receiptState(entry, now).state, 'delivered-waiting', '缺参时也不能崩')
+  assert.equal(receiptState(entry, now, null).state, 'delivered-waiting')
+  // 已回执的不受会话状态影响
+  const acked = { lastWake: '2026-12-04T11:50:00Z', lastAcked: { at: '2026-12-04T11:55:00Z' } }
+  assert.equal(receiptState(acked, now, 'running').state, 'acked', '已回执就是 acked，不再看会话状态')
+})
