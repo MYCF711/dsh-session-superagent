@@ -177,6 +177,18 @@
 | `acked` | 稳定 |
 | `at` | 稳定 |
 | `labelNote` | 稳定 |
+| `failed` | 可选 |
+
+**`failed`**
+
+| 字段 | 稳定性 |
+|---|---|
+| `number` | 稳定 |
+| `text` | 稳定 |
+| `kind` | 稳定 |
+| `retryable` | 稳定 |
+| `advice` | 稳定 |
+| `phase` | 稳定 |
 
 ## hub_route
 

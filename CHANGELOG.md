@@ -3,6 +3,53 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.93] - 2026-12-04
+
+### Fixed：`watch_ack` 的失败字段从未登记进契约
+
+`watch_ack` 的 JSON 回执有两条形态：
+
+| 情形 | 字段 |
+|---|---|
+| 全部成功 | `schemaVersion / ok / repo / label / acked / at / labelNote` |
+| 有失败 | 同上 + `failed: { number, text, kind, retryable, advice, phase }` |
+
+契约清单里**只登记了成功形态**，`failed` 完全没登记。
+
+#### 为什么这是个问题
+
+`docs/json-契约.md` 是 `AGENTS.md` 指向的「字段稳定性依据」。
+按它写适配层的人会以为回执只有那 7 个字段 —— 于是：
+
+- 写 `if (r.failed)` 的人会怀疑自己记错了（文档里没有）
+- 写严格 schema 校验的人会在失败时**因为「出现未知字段」而报错**，把可恢复的 ack 失败变成解析崩溃
+
+而 `failed` 恰恰是最需要被消费的字段：它告诉你哪条没 ack 成功、为什么、
+要不要重试（`retryable`）、下一步做什么（`advice`）。
+
+#### 修法
+
+登记 `failed` 为 `optional`，并登记它内部的 6 个字段：
+`number / text / kind / retryable / advice / phase`。
+
+同时把断言从严格集合改成 `sameSetWithOptional` —— 原来的写法在成功路径上
+会因为 `failed` 缺席而红（这正是「登记了才发现断言口径不对」）。
+
+契约文档从 289 行扩到 301 行。
+
+### 验证
+
+- 全量 **1518/1518**、fail 0
+- 实测两条形态：成功 7 字段（不含 failed）、失败 8 字段（含 failed）
+- 契约测试 4/4 通过；`render-contract --write` 已刷新文档
+
+### 本轮另外两项核实（都正常，不构成缺陷）
+
+1. **主线② 已落实**：模拟宿主提供 `agentPresets` 服务后，`sat_presets`
+   正确列出全部预设且 `source` 标注为 `agentPresets`。
+   拿不到注册表时退回 patch 扫描并带 `partial` + 说明 —— 「能拿到就列出、拿不到就明说」两条都成立。
+2. **`hub_route` 确实不投递**：注入会记录 `followup`/`steer` 调用的 agents 桩后，
+   执行 `hub_route` 实测投递次数为 **0**，与描述「This tool does NOT deliver anything」一致。
 ## [2.0.92] - 2026-12-04
 
 ### Added：分派结果现在会说明「哪些规则检查过但没命中」
