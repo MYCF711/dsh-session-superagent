@@ -3965,3 +3965,29 @@ test('pushUnroutedDedup：去重分支必须按时间丢最旧，不能按位置
   assert.equal(droppedA.length, droppedB.length,
     'dedup 与 push 应丢同样多条：' + droppedA.length + ' vs ' + droppedB.length)
 })
+
+// ── 降级路径必须保住 skipped 与 rejectedTarget（双盲核心组 2026-12-04）──
+// 目标会话不可达时会降级成未路由。原来的降级只重建 4 个字段：
+//   ① skipped 丢了 → 2.0.73 做的「文本回执显示被跳过的规则」在这条路径上不生效
+//   ② rejectedTarget 没传进 decision → unroutedExplain 走到 rule-missed 分支，
+//      回执说「没有任何规则命中」—— 而规则**明明命中了**，只是目标会话不在了。
+// 真实环境里「目标会话不存在」比「规则形态不安全」常见得多，所以这条影响面更大。
+test('unroutedExplain：目标不可达时要说清是「命中了但会话不在」，不能说成「没命中」', async () => {
+  const { unroutedExplain } = await import('../lib/watch.js')
+  const r = unroutedExplain({
+    reason: 'unrouted',
+    rejectedTarget: { sessionId: 'GONE', reason: '目标会话不在宿主里（GONE）' },
+    skipped: [],
+  }, { candidates: ['LIVE-1', 'GONE'], known: 1 })
+  assert.equal(r.code, 'target-unreachable', '必须报 target-unreachable，不能报 rule-missed')
+  assert.ok(r.text.includes('GONE'), '要点名是哪个会话不可达：' + r.text)
+  assert.equal(r.text.includes('[object Object]'), false, '不能把对象直接 String 出去：' + r.text)
+  assert.equal(r.text.includes('没有任何规则命中'), false, '规则命中了，不能说没命中：' + r.text)
+})
+
+// 早期形态：rejectedTarget 是纯字符串时也要能读出会话 id（不能显示 (未知)）
+test('unroutedExplain：rejectedTarget 是字符串时也要点名', async () => {
+  const { unroutedExplain } = await import('../lib/watch.js')
+  const r = unroutedExplain({ reason: 'unrouted', rejectedTarget: 'gone-session' }, { candidates: ['x'], known: 1 })
+  assert.ok(r.text.includes('gone-session'), '字符串形态也要点名：' + r.text)
+})
