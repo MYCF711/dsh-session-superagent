@@ -4427,3 +4427,33 @@ test('预设说明书不能教模型读不存在的字段', async () => {
     assert.equal(text.includes('`queued:true` 表示'), false, label + ' 不能教模型读 queued（hub_route 不投递，没有这个字段）')
   }
 })
+
+// ── 落选规则也要留痕（取经 A4，2026-12-04）─────────────────────────────
+//
+// 以前 skipped 只记「无法评估」的规则（正则危险 / subject 超长 / 缺 match），
+// 「跑过了、没匹配上」直接 continue。于是用户看到 skipped=[] 而事件没派出去，
+// 会以为「没有任何规则被检查过」——实际是全部检查过、全都没中。
+// 这两件事的补救动作完全不同：前者去补规则，后者去改正则。
+test('resolveTarget：评估过但不命中的规则必须出现在 skipped 里', async () => {
+  const { resolveTarget } = await import('../lib/watch.js')
+  const rules = [
+    { id: 'r1', kind: 'pattern', match: 'repo:other/', sessionId: 'S1' },
+    { id: 'r2', kind: 'pattern', match: 'repo:acme/', sessionId: 'S1' },
+  ]
+  const hit = resolveTarget({ subject: 'repo:acme/x#1', rules, candidates: ['S1'] })
+  assert.equal(hit.ruleId, 'r2', '应命中 r2')
+  assert.deepEqual(hit.skipped, [{ ruleId: 'r1', reason: 'pattern-missed' }],
+    '落选的 r1 必须留痕，实际：' + JSON.stringify(hit.skipped))
+
+  // 全部不命中：每条都要能报出来
+  const all = resolveTarget({ subject: 'repo:zzz#1', rules, candidates: ['S1'] })
+  assert.equal(all.reason, 'unrouted')
+  assert.equal(all.skipped.length, 2, '两条规则都要出现在 skipped 里')
+  assert.ok(all.skipped.every((x) => x.reason === 'pattern-missed'))
+
+  // 不能把 pattern 原文回显（可能很长或含敏感片段）
+  for (const item of all.skipped) {
+    assert.equal('match' in item, false, 'skipped 不应回显 pattern 原文')
+    assert.equal('pattern' in item, false, 'skipped 不应回显 pattern 原文')
+  }
+})

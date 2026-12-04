@@ -3,6 +3,71 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.92] - 2026-12-04
+
+### Added：分派结果现在会说明「哪些规则检查过但没命中」
+
+取经清单 A4（外部产品对比里唯一还没落地的零代价项）。
+
+#### 修复前
+
+`resolveTarget` 的 `skipped` 只记录**无法评估**的规则：
+
+- 正则形态危险（`nested-quantifier` / `pattern-timeout`）
+- subject 超长（`subject-too-long`）
+- 规则缺 `match`（`missing-match`）
+
+「跑过了、没匹配上」直接 `continue`，什么都不记。于是：
+
+```
+三条规则，一条不命中、一条命中 → skipped: []
+```
+
+用户看到 `skipped: []` 而事件没派出去，会以为**没有任何规则被检查过**。
+实际是全部检查过、全都没中。
+
+**这两件事的补救动作完全不同**：前者去补规则，后者去改正则。
+
+#### 修复后
+
+```
+命中 r2 | skipped: [{ ruleId: 'r1', reason: 'pattern-missed' }]
+
+全部不命中 | reason: unrouted
+            skipped: [{ ruleId: 'a', reason: 'pattern-missed' },
+                      { ruleId: 'b', reason: 'pattern-missed' }]
+```
+
+两种场景都能一眼看出「检查了哪几条、各自为什么没中」。
+
+#### 代价核算（铁律 13）
+
+- 官方/外部产品：Zendesk、Intercom、Linear 都要求分派失败带结构化原因
+- 我们：四级阶梯本来就在逐条遍历，只是在原有的 `continue` 前多记一条
+- **不新增 I/O、不新增定时器、不改任何判定分支**
+- 只记 `ruleId` 与固定原因，**不回显 pattern 原文**（可能很长，也可能含敏感片段）
+
+**没有任何人为这个改动付代价 → 直接做，不问。**
+
+### 验证
+
+- 全量 **1517/1517**、fail 0
+- 实测三种场景：命中 + 落选各一条、全部不命中、危险正则
+- 新增断言同时校验「不留痕」的反面：`skipped` 里不得出现 `match` / `pattern` 键
+- 注入验证：去掉记录 → 测试变红并报「落选的 r1 必须留痕，实际：[]」；还原 → 转绿
+
+### 取经清单状态
+
+| 项 | 状态 |
+|---|---|
+| A1 收件箱补 reason 与 pool 快照 | ✅ 已有 |
+| A2 scanStaleTickets 接入投影 | ✅ 2.0.79 |
+| A3 delivered-working / waiting 拆档 | ✅ 2.0.80 |
+| A4 命中/落选规则留痕 | ✅ **本次** |
+| A5 resume 的 actor 守卫 | ✅ 2.0.80 |
+| B1-B3（有代价项） | 未做 —— 需用户拍板 |
+
+**A 组（零代价）已全部落地。**
 ## [2.0.91] - 2026-12-04
 
 ### Fixed：docs/真机验证清单.md 整篇停留在 0.8.x
