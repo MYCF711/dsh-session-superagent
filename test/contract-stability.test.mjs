@@ -87,7 +87,7 @@ test('结构化输出的每个字段都在稳定性清单里（新增字段必�
   const ackOk = ack.ok === true
   assert.ok(
     ackOk
-      ? sameSet(ackKeys, Object.keys(manifest.watch_ack.root))
+      ? sameSetWithOptional(ackKeys, Object.keys(manifest.watch_ack.root), manifest.watch_ack.root)
       : (sameSet(ackKeys, ['schemaVersion', 'ok', 'error']) || sameSet(ackKeys, ['schemaVersion', 'ok', 'repo', 'acked', 'failed'])),
     'watch_ack 字段异常：' + ackKeys.join(','),
   )

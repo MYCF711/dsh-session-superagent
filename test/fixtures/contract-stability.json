@@ -127,7 +127,16 @@
       "label": "stable",
       "acked": "stable",
       "at": "stable",
-      "labelNote": "stable"
+      "labelNote": "stable",
+      "failed": "optional"
+    },
+    "failed": {
+      "number": "stable",
+      "text": "stable",
+      "kind": "stable",
+      "retryable": "stable",
+      "advice": "stable",
+      "phase": "stable"
     }
   },
   "hub_route": {
