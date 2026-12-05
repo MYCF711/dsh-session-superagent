@@ -3,6 +3,61 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.109] - 2026-12-05
+
+### Fixed：宿主调用挂死会冻住整条轮询链
+
+`runningSubagents` 里有一行 `await query.observeSession(parentId)` —— **无上限等待**。
+`observeSession` 是宿主提供的异步接口，我们对它内部耗时没有任何保证。
+
+**宿主一旦不回来，整条轮询链就停在那里**：所有守都不再检查、不再唤醒，
+而面板上看起来只是「最近没动静」。这正是取经 orca 的 Sentinel Watchdog 那一档要防的东西。
+
+### 修法：超时不是「放行」，也不是「当没有」，而是「这一轮顺延」
+
+第一反应是超时后返回 `known:false`（现有的「判定不了」语义）—— **那样是错的**：
+
+```js
+// decideWake 的现有逻辑
+if (subagents.known !== false && running > 0) return busy   // known:false 直接跳过这段
+if (status !== 'idle') return busy                          // 落到这里
+return ok                                                    // 会话 idle 就放行了
+```
+
+`known:false` 会落到「只看会话状态」——如果会话恰好 idle，消息就会插进一个**子任务还在跑**的会话里。
+
+**代价核算**：
+
+| 方案 | 谁付什么 |
+|---|---|
+| 无限等（原状） | 宿主挂死 ⇒ **所有守永久停摆**，没有下一轮 |
+| 超时当 `known:false` | 子任务在跑时被插消息，**打断正在进行的推理** |
+| **超时当「本轮顺延」** | 只是**晚一轮**，没有下一轮才是问题 |
+
+第三种严格更优：成功路径行为不变（正常返回照旧），只有病态挂死从「冻死」变成「晚一轮 + 说清原因」。
+
+### 实现
+
+- `withTimeout(promise, ms, tag)`：5 秒预算，**超时也清定时器**（否则进程会多挂 5 秒）；`unref()` 让定时器不拖住事件循环
+- 超时后 `runningSubagents` 返回 `{known:false, running:0, timedOut:true}` —— **如实标记**，绝不假装「没有子任务」
+- `decideWake` 第一分支处理 `timedOut`：`{ok:false, busy:true, reason:'查子任务超时（宿主没在预算内回应）—— 这一轮先不让，下一轮再试'}`
+
+### 验证
+
+- 全量 **1533/1533**、fail 0（1531 → +2）
+- 新增 `test/host-timeout.test.mjs`：
+  - 宿主给一个**永不 resolve** 的 `observeSession` → 5 秒内返回 `timedOut:true`、`known:false`
+  - `decideWake` 遇 `timedOut` 必须 **不放行**；对照组的正常 `known:false` 仍然只看会话状态
+- **注入验证**：去掉 `timedOut = true` 赋值 → 变红并报
+  `超时要如实标记，实际：{"known":true,"running":0,"ids":[]}`
+  —— 这行输出正好说明危险在哪：它会**谎称「没有子任务」**
+
+### 顺带核实的两处「看起来可疑但没问题」
+
+| 检查 | 结论 |
+|---|---|
+| `agent.followup()` / `agent.steer()` 会不会挂死 | **不会**：它们是**同步调用**（未 await），外面有 try/catch |
+| `gh` 子进程有没有超时 | 有：`execFileSync(..., { timeout: 15000 })`，另有 `run()` 的超时判定与退避 |
 ## [2.0.108] - 2026-12-05
 
 ### 调研：找到 orca 了 —— 并更正此前的「查不到」
