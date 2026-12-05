@@ -4719,3 +4719,26 @@ test('hub_inbox：drop 传非数组时必须明确报错，不能静默忽略', 
   assert.equal(out.ok, false, '形状不对要报 ok:false')
   assert.ok(/数组/.test(out.error || ''), '要说清 drop 要数组，实际：' + String(out.error).slice(0, 60))
 })
+
+// ── 自动停用必须真的落盘，且提示语不能说谎（2026-12-05 真机）──────────
+//
+// 真机现场：12 条守连续报了 60+ 分钟「会话已不在」，错误文案写着
+// 「已自动停用（enabled=false）」，而盘上 enabled 全是 true、autoStopReason 一个都没有 ——
+// 面板说停了，实际还在按退避周期空转。
+//
+// 根因：autoStopMissingSession 把 entry.enabled 改成 false，
+// 但 enabled 不在 mergePollResult 的白名单里，写回时被整个丢掉。
+test('mergePollResult：自动停用（true→false）要能落盘，但恢复（false→true）不行', () => {
+  // ① 自动停用：盘上在跑，轮询结果说停下 —— 必须写回
+  const storedRunning = { id: 'a/b#s1', enabled: true, lastPoll: 'old' }
+  const polledStopped = { id: 'a/b#s1', enabled: false, autoStoppedAt: 'now', autoStopReason: 'session-missing', lastPoll: 'new' }
+  const stopped = mergePollResult(storedRunning, polledStopped)
+  assert.equal(stopped.enabled, false, '自动停用必须落盘（否则提示「已停用」就是谎话）')
+  assert.equal(stopped.autoStopReason, 'session-missing', '停用原因要留下')
+
+  // ② 反向：盘上已停用，轮询结果说在跑 —— 绝不能写回（那条既有用例守的就是这个）
+  const storedOff = { id: 'a/b#s1', enabled: false }
+  const polledOn = { id: 'a/b#s1', enabled: true, lastPoll: 'new' }
+  const stillOff = mergePollResult(storedOff, polledOn)
+  assert.equal(stillOff.enabled, false, '恢复只能由人来做，tick 收尾不许把暂停改回运行')
+})
