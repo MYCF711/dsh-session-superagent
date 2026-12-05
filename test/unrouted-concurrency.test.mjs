@@ -11,8 +11,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from './fixtures/tmpdir.mjs'
 
@@ -53,6 +54,18 @@ test('收件箱并发：4 进程同时各写 10 条，40 条一条都不能丢',
     for (let i = 0; i < per; i += 1) {
       if (!subjects.includes('p' + p + '-' + i)) missing.push('p' + p + '-' + i)
     }
+  }
+  // 临时探针：失败时把完整现场写出去，用来查「缺的那条前后两条的 at 有没有断层」
+  if (missing.length > 0) {
+    try {
+      const dump = {
+        missing,
+        total: subjects.length,
+        workers: results.map((r) => ({ code: r.code, stderr: r.stderr.slice(0, 800) })),
+        entries: (state.unrouted || []).map((x) => ({ subject: x.subject, at: x.at, seenCount: x.seenCount, reason: x.reason })),
+      }
+      writeFileSync(join(tmpdir(), 'inbox-flake-dump.json'), JSON.stringify(dump, null, 2))
+    } catch { /* 探针失败不影响断言 */ }
   }
   assert.deepEqual(missing, [],
     // 失败时把现场一起报出来：只有 missing 列表不足以判断是「写丢了」还是「被去重吞了」。
