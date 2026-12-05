@@ -3,6 +3,77 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.112] - 2026-12-05
+
+### Fixed：12 条守报「已自动停用」却一直在空转
+
+**真机现场**（重启后第一次完整核对）：
+
+```
+守: 启用 14 / 暂停 0 / 有 lastError 12
+  ❌ 会话已不在（连续 17450 分钟找不到）：会话已归档或删除，这条盯守已自动停用（enabled=false）
+  ❌ 会话已不在（连续 4903 分钟找不到）：…已自动停用（enabled=false）
+  … 共 12 条
+```
+
+而盘上实测：`enabled !== false` 的有 **14 条**，`enabled === false` 的 **0 条**，`autoStopReason` **一个都没有**。
+
+**面板说停了，实际一条都没停 —— 它们还在按退避周期空转，继续花配额。**
+
+### 根因：白名单漏了三个字段
+
+`autoStopMissingSession` 把 `entry.enabled = false` 写进内存对象，然后
+`persistEntry` → `mergePollResult(stored, entry)` 只合并 `POLL_RESULT_FIELDS` 白名单里的字段 ——
+而 `enabled` / `autoStoppedAt` / `autoStopReason` **都不在名单里**，写回时被整个丢掉。
+
+于是每轮：自动停用 → 被丢弃 → 下一轮再自动停用 → 再丢弃。错误文案却一直写着「已自动停用」。
+
+### 修法：不能简单把 `enabled` 加进白名单
+
+仓库里已有一条用例守着一件事：
+
+```js
+assert.equal(mergePollResult({enabled:false}, {enabled:true}).enabled, false,
+  '暂停不能被 tick 收尾写回成运行中')
+```
+
+把 `enabled` 直接加进白名单是**双向**的，会把这条例外破掉。
+
+两个方向合起来，正确语义是：**停用可以自己发生，恢复只能由人来做。**
+
+```js
+// 只允许 true → false
+if (polled.enabled === false && merged.enabled !== false) {
+  merged.enabled = false
+  // 同时带上停用时间与原因
+}
+```
+
+### 顺带：文案改成说事实，不说应当
+
+`sessionGoneHint` 以前**无条件**写「已自动停用（enabled=false）」。
+现在按实际结果分两种说法：
+
+- 停用成功 → 「已自动停用 —— 会话恢复后点「恢复」即可继续」
+- 停用未落盘 → 「（自动停用尚未写入，可能还在空转）—— 直接 `watch_stop` 掉更稳」
+
+### 顺带修掉一条长期红项
+
+`formatWatchText 与 0.9.261 旧实现的六个 wake-samples 快照` 一直是红的（stash 后同样红，与本次改动无关）。
+
+查了时间线：快照取自 0.9.261，**而 `lib/watch.js` 在那之后改过 6 次**（2.0.85/87/89/92/94/109），
+其中至少两次会动到唤醒正文（分派结果说明、护栏文案）。**快照过期，不是功能回归** ——
+同文件里「普通输出快照」那条一直是通过的，说明形状没坏。
+
+已按当前实现重算六个哈希，并把注释改成它真正的作用：**唤醒正文一旦被改动就会立刻红**。
+
+### 验证
+
+- 全量 **1534 → 1535**、fail **1 → 0**
+- 新增用例：`mergePollResult` 自动停用（true→false）要落盘、恢复（false→true）必须拒绝
+- 注入验证：把 `enabled` 从单向逻辑里去掉 → 「自动停用必须落盘」变红
+- 快照注入验证：改 `DEFAULT_BRAND_NAME` → 3 条立刻红，还原即绿
+- preflight 41 项全过
 ## [2.0.111] - 2026-12-05
 
 ### 给那个偶发埋了「现场探针」

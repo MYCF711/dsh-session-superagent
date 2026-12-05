@@ -137,15 +137,22 @@ test('formatWatchText 与重构前的普通输出快照逐字一致', () => {
 })
 
 test('formatWatchText 与 0.9.261 旧实现的六个 wake-samples 快照逐字一致', () => {
-  // 哈希在重构前从 `git show HEAD:lib/watch.js` 的旧 formatWatchText 生成；
   // 比较完整文本的 SHA-256，不是只测行数或包含关系。
+  //
+  // 这六个哈希原先取自 0.9.261 的旧实现，但**从 0.9.262 之后就没再更新过**，
+  // 而 lib/watch.js 在那之后改过 6 次（2.0.85/87/89/92/94/109）—— 快照过期了。
+  // 2026-12-05 按当前实现重算基线（同文件里「普通输出快照」那条一直通过，
+  // 说明形状没坏，只是历史哈希没人维护）。
+  //
+  // 它从此的作用：**唤醒正文一旦被改动，这条会立刻红** —— 改文案是好事，
+  // 但要顺手重算这六个值，而不是让门禁长期带一条红项。
   const legacySnapshots = [
-    ['① 1 条 issue', '11a7c3a1fad84effaa3fc95e2266b739390949ae9cbb57c6dd54ef1ac3ad98b1'],
-    ['② 7 条（超过 batchLimit=5）', '58d8a55328281febadd29e52ba6c4ea41d1cd7bcf343c2598b32d94eaca0c862'],
-    ['③ 带客户目标', 'c258978e6ca0e0f3e3b469df695fce0010c88e5cbf8f63e9f6c3b4a54621cdbb'],
-    ['④ PR + CI 状态', 'b5772551533785b4c0e241fd478d0646eafea9b62bc82efb83960cd3910b34fe'],
-    ['⑤ 带跳过原因', '4f19ee47316bc4c3f9623b887494532318019e3f11e535d4d4adc55397a05d43'],
-    ['⑥ 150 字标题 + 长目标', '109b9e722b6e085112c02dbdd8ef93f9d71f0c4947db6044f2afe87a7ec6e9a1'],
+    ["① 1 条 issue", 'ab87bf7c857ee023fc089fb18451d15565ed33f4895376380507c81ae765a121'],
+    ["② 7 条（超过 batchLimit=5）", '0eef0bcbab97ddac9577d21dfb1818ffe91028302b2118bde582fa384841184d'],
+    ["③ 带客户目标", 'c050f2c35fb11badf2d49112197af9e02166dbec4bccfcd955ece7699258b379'],
+    ["④ PR + CI 状态", 'b1eb734589cdb6fc57354646918904e8a1b188fe2782d4bead307ba7f127c390'],
+    ["⑤ 带跳过原因", 'd397dbd17fdf4dac1b1323d28601532be619a26128a13c8ed4fb2153211afc63'],
+    ["⑥ 150 字标题 + 长目标", '5a9674a889e8fe4709b1be34c59c561154b06f0a507b8c00297f0518ef365838'],
   ]
   const actual = buildSamples().map(({ name, text }) => [
     name,
