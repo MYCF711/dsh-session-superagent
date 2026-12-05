@@ -3,6 +3,56 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.108] - 2026-12-05
+
+### 调研：找到 orca 了 —— 并更正此前的「查不到」
+
+此前知识库里写着「orca / codeg / OpenMausBot / rakazo / munder-difflin 本轮没有查到可用仓库，不作结论」。
+
+**这句要更正**：把查询从 `superagent + agent` 换成 `orca + agent` 就出来了 ——
+
+| 产品 | 形态 | 规模 |
+|---|---|---|
+| [echoVic/orca-agent](https://github.com/echoVic/orca-agent) | DeepSeek 原生终端编码 agent（Rust、TUI、MCP、computer-use） | **521 ★** |
+| [felix-lj-ct/orca-agent-inbox](https://github.com/felix-lj-ct/orca-agent-inbox) | Orca 插件：**一个右栏面板装下「agent 在等你什么」** | 17 ★ |
+
+`orca-agent-inbox` 和我们的面板是同一种东西，右栏分四块：**Waiting on you**（等你的 workspace + 原因，
+带「跳过去 / 标记已处理」）、**Messages**（7 天 / 最多 30 条，正文首行说全）、**Wired points**（谁会把消息发到这里，带 id，定期 Align 收敛）、**Recommended points**。
+
+### 逐条过铁律 13
+
+| 它的做法 | 我们现状 | 结论 |
+|---|---|---|
+| 「等你处理」带原因 | 已有 `why` / `whyText` + 面板 | ✅ |
+| 跳过去 / 标记已处理 | 已有 `hub_inbox` 的 `drop` / `clear` | ✅ |
+| 正文「首行说全」 | 已做到（`whyText` 是单句 + 可执行动作） | ✅ |
+| **按天保留（7 天 / 30 条）** | 只有按条数 50 条，没有按时间过期 | ⚠ 有代价，先问 |
+| **Wired points 注册表** | 没有 | ⚠ 有代价，先问 |
+
+两条都算到了具体的人：
+
+- **按天保留**会**删掉**超期条目，哪怕收件箱只有 3 条。现在是「只有满了才挤掉最旧的」，
+  用户看得到的东西不会自己消失。改成按天过期 = 用户没看过的旧事件会自己消失，那正是本插件一直在防的静默丢弃。
+- **Wired points 注册表**要新增一套「哪些源会往这里发、id 是什么」的状态与工具，还要 Align 定期收敛。
+  我们的源本来就在守的配置里（`watch_start` 的 `source`、`hub_route` 的 `subject`）——
+  再造一层是**重复建模**，多一份要同步的状态就多一处会不同步的地方。
+
+### 一条自我更正
+
+「我搜不到」和「没有」是两件事。这次差点把 521 星的 DeepSeek 原生产品记成「市场里不存在」，
+而真正的原因只是**查询词写错了**。以后写「查不到」的结论，必须带上查询语句。
+
+已在校正条里写明，并回填到上一份文档。
+
+### 交付
+
+新增 `docs/kb/orca-waiting-on-you.md`（第 186 篇，板块「交互与可用性」）；
+同步更正 `observe-before-auto.md` 里那句「查不到」。
+
+### 验证
+
+- 全量 **43 项全过**
+- `check-docs` 四项 PASS（总数 186、板块合计一致）
 ## [2.0.107] - 2026-12-05
 
 ### 调研：第二个同构产品 —— 记下「为什么不做」

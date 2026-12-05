@@ -70,3 +70,7 @@
 只覆盖 GitHub、只按 name/description 匹配，**不代表市场上就这些**。
 orca / codeg / OpenMausBot / rakazo / munder-difflin 这几个此前点名的产品本轮**没有查到可用仓库**，
 不作结论。
+
+> **2026-12-05 更正**：orca 后来查到了（`echoVic/orca-agent` 521★、插件 `orca-agent-inbox`），
+> 见 [找到 orca 了](orca-waiting-on-you.md)。此前「搜不到」是**查询写法**的问题 ——
+> 用 `orca + agent` 就出来了。**「我搜不到」和「没有」是两件事**，写结论时要带上查询语句。
