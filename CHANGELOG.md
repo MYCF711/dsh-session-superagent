@@ -3,6 +3,61 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.116] - 2026-12-06
+
+### Fixed：Hub 自我唤醒循环（「我留言 → 唤醒 → 我又留言 → 再唤醒」）
+
+**症状**（用户 2026-12-06 报）：唤醒消息里大量条目的「最后评论」都是**我自己**，
+每轮 Hub 都在替我刚才写的那条评论叫醒我。
+
+**真机取证**（`~/.dsh/state/session-superagent/watchers.json`）：
+
+```
+magpie-monkeycode  issue:10  delivered=r6   handled=null  retries=1
+magpie-croli       issue:4   delivered=r10  handled=null  retries=1
+magpie-croli       issue:9   delivered=r3   handled=null  retries=1
+```
+
+三行的最后一条评论作者全是 `MYCF711`（本人），且 `handled` 都是 **null**。
+
+**根因**：2.0.8 的自我回显守卫 `suppressSelfEchoCursors` 只处理**已 ack** 的行 ——
+`if (!handled) continue`。而真机上最常见的顺序是**先回评、后 ack**（或者干脆忘了 ack）：
+
+```
+唤醒 → 会话回评 → comments 计数 1→2 → cursor 变 → 该行 handled 仍为 null
+     → 守卫跳过 → 决策房：delivered.cursor ≠ 当前 cursor 且 handled 为 null → fresh → 又唤醒
+```
+
+于是「comments 计数每变一次就再唤醒一次」，形成循环。这不是 ack 时机问题，
+是**判据挂错了变量**：该不该叫醒取决于「这一版的变化是不是我们写的」，与有没有 ack 无关。
+
+**修复**：
+
+- `lib/index.js` `suppressSelfEchoCursors` 把作用域从「有 `handled` 的行」扩到
+  「有已知位置（`handled` 或 `delivered`）且当前 cursor 与之不同的行」，两条分支：
+  - 有 ack：沿用原行为，把本轮 cursor 回拨到 `handled` 位置 ⇒ 决策房判 `handled`；
+  - 只有 delivered：打 `__v2SelfEcho` 标记 ⇒ 决策房判 `unchanged`（不唤醒），并记 `filterCounts['自评']`。
+- `lib/rooms/watermark-decision.js` 新增 `record.selfEcho` 输入，判定顺序
+  `legacy → undelivered → handled → selfEcho → delivered/retry → fresh`：
+  - 放 `undelivered` 之后：不变式 I4「未交付的条目不得失去 fresh 资格」优先于一切静默；
+  - 放 `handled` 之后：已 ack 的行继续落 `handled` 桶，面板口径不变；
+  - 放 `delivered` 之前：否则会先落进 retry（冷却后再叫醒），那正是要消除的循环。
+- 守卫**仍只改本轮内存**（`__v2SelfEcho` / `__v2Cursor`），不写任何持久水位；
+  探测失败或查不到最后评论 ⇒ **保持唤醒**（宁可多叫一次，不静默）。
+
+**没被吞掉的三种情况**（都有用例锁）：对方评论区最新照常唤醒；多轮序列
+「别人评论 → 我回复（不唤醒）→ 别人再评论（唤醒）」；`undelivered`（v1 迁移遗留、
+从未交付）时自己的回评仍唤醒。`test/only-new-comments.test.mjs:144`（同一 timestamp
+第二条评论靠计数继续候选）未受影响。
+
+**语义修订说明**：`test/wake-self-echo.test.mjs` 里 2.0.8 那条「还没 ack 时自己的回评
+仍唤醒」的断言已翻转 —— 它编码的正是本次被真机否掉的错误前提。断言强度是提高的
+（由 1 条变 3 条：不唤醒 + `delivered` 不被改写 + 不伪装 `handled`），不是放宽。
+
+**验证**：`npm test` **1562/1562** 全绿；新增 5 条用例（含真机形态复现与多轮序列）。
+文档同步：`docs/设计-水位v2与房间划分.md` §三、`docs/01-架构.md` ③④、
+`docs/kb/filter-explainability.md`（8 种原因 → 9 种，新增「自评」）。
+
 ## [2.0.115] - 2026-12-06
 
 ### Fixed：main CI 不再因为「发布前还没打 tag」而每条合并都红（79 条失败通知的根因）

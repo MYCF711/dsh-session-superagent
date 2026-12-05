@@ -166,19 +166,31 @@ test('反向：查不到最后评论时保持唤醒（宁可多叫一次，不�
   assert.equal(sent.length, 1, '探测失败不能变成静默丢消息')
 })
 
-test('反向：还没 ack（只有 delivered）时自己的回评仍唤醒', async () => {
-  // 守卫只看 handled：没有 ack 就说明「没表态处理完」，自己的回评也不该被吞
-  // （这条同时保证守卫不会把普通的「我们自己更新了 issue 正文」静默掉）。
+test('未 ack（只有 delivered）时自己的回评也不唤醒', async () => {
+  /**
+   * ⚠ **本条是 2026-12-06 语义翻转，不是放宽断言。**
+   *
+   * 2.0.8 时这里断言的是「必须唤醒 1 次」，理由是「守卫只看 handled：没有 ack 就说明没表态
+   * 处理完」。真机否掉了这个前提：最常见的顺序是**先回评、后 ack**（甚至忘 ack），
+   * 于是 `handled` 为 null 的行完全绕过守卫，形成「我留言 → 唤醒 → 我又留言 → 再唤醒」
+   * 的死循环（真机三个样本见文件末尾注释）。
+   *
+   * 判据改了：**这一版的变化是我们自己写的 ⇒ 不是新动态**，与 ack 与否无关。
+   * 本条原本还想保住的「我们自己更新 issue 正文不能被静默」由另一条覆盖：
+   * 最后一条评论**是对方**时一律照常唤醒（见下方「对方评论区最新 → 照常唤醒」）。
+   * 断言条数从 1 条变成 3 条，强度是提高的。
+   */
   const sent = []
   const ctx = makeCtx()
   apply(ctx)
   const before = issue(9, { comments: 2 })
   const after = issue(9, { comments: 3 })
+  const deliveredCursor = issueCursor(before, { ackLabel: DEFAULT_ACK_LABEL })
   const entry = makeEntry('o/echo4#s1', {
     obs: {
       'issue:9': {
-        cursor: issueCursor(before, { ackLabel: DEFAULT_ACK_LABEL }),
-        delivered: { cursor: issueCursor(before, { ackLabel: DEFAULT_ACK_LABEL }), round: 1, at: '2026-12-01T00:00:00Z' },
+        cursor: deliveredCursor,
+        delivered: { cursor: deliveredCursor, round: 1, at: '2026-12-01T00:00:00Z' },
         handled: null,
         retries: 0,
         round: 1,
@@ -191,5 +203,171 @@ test('反向：还没 ack（只有 delivered）时自己的回评仍唤醒', asy
   })
   await wait(30)
 
-  assert.equal(sent.length, 1, '没有 handled 时不走守卫')
+  assert.equal(sent.length, 0, '没有 handled 也要走守卫：自己的回评不是新动态')
+  assert.equal(entry.obs['issue:9'].delivered.cursor, deliveredCursor, 'delivered 不许被改写')
+  assert.equal(entry.obs['issue:9'].handled, null, '不许伪装成 handled')
+})
+// ─────────────────────────────────────────────────────────────────────────────
+// 2026-12-06 真机缺陷：守卫只覆盖「已 ack」的行，**只投递未 ack** 的行完全绕过。
+//
+// 真机状态（~/.dsh/state/session-superagent/watchers.json）：
+//   magpie-monkeycode issue:10  delivered=r6  handled=null  retries=1
+//   magpie-croli     issue:4    delivered=r10 handled=null  retries=1
+//   magpie-croli     issue:9    delivered=r3  handled=null  retries=1
+// 这三行的最后一条评论作者全是本人（MYCF711），即「我们先被叫醒、回评、但还没 ack」——
+// 正是最常见的处理顺序。守卫在这里 `continue` 掉，于是 comments 计数一变就又判 fresh，
+// 形成「我留言 → 唤醒 → 我又留言 → 再唤醒」的循环（用户 2026-12-06 报的现场）。
+//
+// 判据不变（内容的最新变化是我们自己写的 ⇒ 不构成新动态），只是把作用域从
+// 「已处置的行」扩到「已经告诉过会话的行」：有 handled 用 handled 位置对齐，
+// 只有 delivered 则本轮判 unchanged（决策房见 `selfEcho` 输入）。
+// 不变式 I4 仍然优先：`undelivered`（v1 迁移遗留、从未交付）一律照常唤醒。
+
+test('真机形态：只 delivered 未 ack 时自己的回评也不唤醒（monkeycode#10 复现）', async () => {
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  // 投递那一刻：comments=1（对方那条），我们还没 ack
+  const atDelivery = issue(10, { labels: [], comments: 1 })
+  const deliveredCursor = issueCursor(atDelivery, { ackLabel: DEFAULT_ACK_LABEL })
+  const entry = makeEntry('o/echo5#s-deliv', {
+    sessionId: 's-echo5',
+    obs: {
+      'issue:10': {
+        cursor: deliveredCursor,
+        delivered: { cursor: deliveredCursor, round: 1, at: '2026-12-05T21:54:57.806Z' },
+        handled: null,
+        retries: 1,
+        round: 1,
+      },
+    },
+  })
+  // 现在：我们自己回评了 → comments=2，最后一条作者是本人
+  const now = issue(10, { labels: [], comments: 2 })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([now]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: true }),
+  })
+  await wait(30)
+
+  assert.equal(sent.length, 0, '只投递未 ack 时自己的回评不许叫醒自己：' + (sent[0] || ''))
+  // 不写状态：delivered / handled 原样保留（守卫只覆盖本轮内存里的 cursor）
+  assert.equal(entry.obs['issue:10'].delivered.cursor, deliveredCursor, 'delivered 不许被改写')
+  assert.equal(entry.obs['issue:10'].handled, null, '不许伪装成 handled')
+  // 可解释：跳过原因里能看到「自评」
+  assert.equal(entry.filterCounts['自评'], 1, '跳过原因要记账，用户才查得到「为什么没叫醒」')
+})
+
+test('真机形态反向：只 delivered 未 ack 时对方评论区最新 → 照常唤醒', async () => {
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  const atDelivery = issue(10, { labels: [], comments: 1 })
+  const deliveredCursor = issueCursor(atDelivery, { ackLabel: DEFAULT_ACK_LABEL })
+  const entry = makeEntry('o/echo6#s-deliv2', {
+    sessionId: 's-echo6',
+    obs: {
+      'issue:10': {
+        cursor: deliveredCursor,
+        delivered: { cursor: deliveredCursor, round: 1, at: '2026-12-05T21:54:57.806Z' },
+        handled: null,
+        retries: 1,
+        round: 1,
+      },
+    },
+  })
+  const now = issue(10, { labels: [], comments: 2 })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([now]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: false }),
+  })
+  await wait(30)
+
+  assert.equal(sent.length, 1, '对方回评必须唤醒（守卫不许吞消息）')
+})
+
+test('真机形态反向：只 delivered 未 ack 且探测失败 → 保持唤醒（宁可多叫一次）', async () => {
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  const atDelivery = issue(10, { labels: [], comments: 1 })
+  const deliveredCursor = issueCursor(atDelivery, { ackLabel: DEFAULT_ACK_LABEL })
+  const entry = makeEntry('o/echo7#s-deliv3', {
+    sessionId: 's-echo7',
+    obs: {
+      'issue:10': {
+        cursor: deliveredCursor,
+        delivered: { cursor: deliveredCursor, round: 1, at: '2026-12-05T21:54:57.806Z' },
+        handled: null,
+        retries: 1,
+        round: 1,
+      },
+    },
+  })
+  const now = issue(10, { labels: [], comments: 2 })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([now]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment(null),
+  })
+  await wait(30)
+
+  assert.equal(sent.length, 1, '探测失败不能变成静默丢消息')
+})
+
+test('多轮序列：别人评论 → 我回复（不唤醒）→ 别人再评论（要唤醒）', async () => {
+  // 这是本次修复真正要保住的语义：只静默「自己是最后发言人」的那一轮，
+  // 绝不吞掉对方后续的评论。
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  const entry = makeEntry('o/echo8#s-deliv4', { sessionId: 's-echo8', obs: {} })
+
+  // 第 1 轮：对方评论（comments=1）→ 报首次同步唤醒
+  await __test.pollWithItems(ctx, entry, 60000, parsed([issue(10, { labels: [], comments: 1 })]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: false }),
+  })
+  await wait(40)
+  assert.equal(sent.length, 1, '对方评论要唤醒')
+
+  // 第 2 轮：我们回评（comments=1 → 2），最后一条是本人 → 不许唤醒
+  await __test.pollWithItems(ctx, entry, 60000, parsed([issue(10, { labels: [], comments: 2 })]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: true }),
+  })
+  await wait(40)
+  assert.equal(sent.length, 1, '我们自己回评那一轮不许再叫醒：' + (sent[1] || ''))
+
+  // 第 3 轮：对方又评论（comments=2 → 3）→ 必须唤醒
+  await __test.pollWithItems(ctx, entry, 60000, parsed([issue(10, { labels: [], comments: 3 })]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: false }),
+  })
+  await wait(40)
+  assert.equal(sent.length, 2, '对方再评论必须唤醒（不许被自评守卫吞掉）')
+})
+
+test('不变式 I4：undelivered（v1 迁移遗留、从未交付）时自己的回评仍要唤醒', async () => {
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  const atDelivery = issue(10, { labels: [], comments: 1 })
+  const cursor = issueCursor(atDelivery, { ackLabel: DEFAULT_ACK_LABEL })
+  const entry = makeEntry('o/echo9#s-undeliv', {
+    sessionId: 's-echo9',
+    obs: {
+      'issue:10': {
+        cursor,
+        delivered: { cursor, round: 1, at: '2026-12-05T21:54:57.806Z' },
+        handled: null,
+        retries: 1,
+        round: 1,
+        undelivered: true,
+      },
+    },
+  })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([issue(10, { labels: [], comments: 2 })]), null, {
+    wake: captureWake(sent), fetchLastComments: fakeLastComment({ self: true }),
+  })
+  await wait(30)
+
+  assert.equal(sent.length, 1, 'undelivered 是「必唤醒」标记，自评守卫不得覆盖它')
 })
