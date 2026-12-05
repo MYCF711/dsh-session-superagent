@@ -3,6 +3,64 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.110] - 2026-12-05
+
+### Fixed：`sat_presets` 也会被宿主挂死卡住，而且会说错原因
+
+上一版给 `runningSubagents` 里那行 `await observeSession(...)` 加了超时。**同一个毛病还有一处**：
+
+```js
+else if (typeof svc.list === 'function') got = await svc.list()
+```
+
+`agentPresets` / `presets` 这些是**宿主提供的异步接口**。宿主不回来，这个工具就永远不返回 ——
+而它背后的 Hub 预设 agent 会一直卡在这一次工具调用上，**整个 turn 走不完**。
+
+### 更糟的是它会说错原因
+
+超时被当成「这个候选不可用」（与 `catch` 同一个语义）时，回执会变成：
+
+```
+宿主没有暴露可读的预设注册表（试过 agentPresets / agentPreset / presets / presetRegistry）
+```
+
+**但宿主明明有这个服务，只是没有回应。** 这两件事该做的动作完全不同：
+
+| 情况 | 用户该做什么 |
+|---|---|
+| 宿主要么没有这个服务 | 版本差异，认了，看 `partial` 列表 |
+| 宿主要么有、只是没答 | **宿主可能卡了** —— 重试、或有别的地方出了问题 |
+
+**修**：宿主调用套同一个 `withTimeout`（5 秒预算）；超时的候选记进 `timedOutProbes`，
+回执里单独说明：
+
+```
+… patch 里也没找到声明（）。注意：agentPresets 在 5000ms 内没有回应（不是不存在，是没答）
+```
+
+### 顺带核实的四条，都有保护，不必改
+
+| 路径 | 保护 |
+|---|---|
+| `gh` 子进程 | `execFileSync(..., { timeout: 15000 })` + `run()` 的 45 秒预算与退避 |
+| Gitee API | `request()` 默认 `timeoutMs: 20000` + `AbortController` |
+| 图片抓取（从网址取文件） | 单张 20 秒、`maxBytes` 上限、`MAX_REDIRECTS = 3`、像素上限（单边 + 总量） |
+| `agent.followup()` / `steer()` | **同步调用**（未 await），外面有 try/catch |
+
+### 验证
+
+- 全量 **1533/1534 → 1534/1534**、fail 0
+- 新增用例：宿主给一个**永不 resolve** 的 `list()` → 预算内返回、`ok:false`、
+  `reason` 含「没有回应」且点名 `agentPresets`
+- **注入验证**：去掉 `timedOutProbes.push(name)` → 变红并报
+  `要说清是「问了没答」，实际：宿主没有暴露可读的预设注册表…`
+  —— 这行输出正好是那个会误导人的错误结论
+
+### 一条判断
+
+「宿主没有这个服务」和「宿主有这个服务但没答」**是两种故障**，
+回执把它们合并成一句话，用户就会往错的方向修。这跟上一版
+「超时当 `known:false` 会谎称没有子任务」是同一类错误：**把「不知道」写成「没有」。**
 ## [2.0.109] - 2026-12-05
 
 ### Fixed：宿主调用挂死会冻住整条轮询链
