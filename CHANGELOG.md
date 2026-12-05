@@ -3,7 +3,50 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
-## [2.0.113] - 2026-12-05
+## [2.0.114] - 2026-12-06
+
+### Fixed：`watch_ack` 的长 `note` 不再在 200 字处被静默截断（采纳 PR #81 的一部分）
+
+**来源**：外部贡献者 @Woisol 的 PR #81（`feat/comment: GitHub App 评论身份 + 创建者/评论者排除名单`），
+本版只采纳其中**风险最低、收益最明确**的那一条 —— 长 note 截断修复与其幂等 id 修正。
+其余三块（GitHub App 安装身份、两个排除名单、作者感知评论探针）**没有采纳**，理由见下方「未采纳」段。
+
+### 根因
+
+200 字上限来自 0.9.254 给 `acked` 记录加的界（最多 20 条，避免状态文件膨胀）——
+它约束的是「本地怎么处理的」这句有界副本，**从未声明它同时约束公开评论**。
+后续 `comment: true` 直接复用了这个已经截断过的变量：评论正文在**发往远端之前**就被 `slice(0, 200)` 切掉，
+且没有任何报错，调用方以为整段结论发出去了。
+
+同一条 `note` 还进了 ack 的幂等 id（`ack:<sha1[:24]>`）。只比前 200 字会让
+「同前缀的两条长 note」算出同一个 id ⇒ 第二次 ack 在 outbox 里被判 `duplicate`，
+评论被静默吞掉，而工具仍回 `ok: true`。
+
+### 改法
+
+把「评论正文」与「状态副本」拆成两个值（`lib/index.js:5581`）：
+
+- `noteText` = 完整 note，用于**评论正文**与**幂等 id**；
+- `note` = `noteText.slice(0, 200)`，只用于 `acked` 状态与文本输出里的「记下了：」。
+
+`comment: true` 的空值判定改成看 `noteText`（原来用截断值判空，行为不变但语义更直）。
+
+### 证据
+
+- `test/delivery-comment.test.mjs`：作者用例 1 条（原样保留）+ 维护者补的 1 条。
+- 全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1550/1550 pass**（原 1548）。
+- 反向验证：把 `lib/index.js` 的修复 `git stash` 掉再跑，两条用例**都变红**
+  （正文 250 字符 = 被截断；第二次 ack 只发出 1 条评论），恢复后转绿。
+
+### 未采纳（PR #81 的另外三块，及理由）
+
+| 改动 | 结论 | 理由 |
+|---|---|---|
+| GitHub App 安装身份（私钥签 JWT → 换 installation token） | 不采纳 | 需要在本机 `secrets.json` 里新增**私钥文件路径**，等于把「一份能签发该 App 全部权限的密钥」纳入本插件的信任面；作者在 Windows 上的私钥 ACL 校验（`73a123a`）在**本机实测会误杀**：用户目录下的 PEM 默认带继承 ACE（`BUILTIN\Administrators` / `NT AUTHORITY\SYSTEM` / 机器上的沙箱用户组），`assertKeyPermissions` 只允许「当前用户」，于是所有正常生成的私钥都被判 `app-private-key-too-open`。要落地必须先定义「哪些系统主体可以豁免」，那是一次单独的安全设计，不该夹带在这条修复里。代价：本版仍然只能用 `gh` 登录态发评论。 |
+| `filters.ignoreAuthors` / `filters.ignoreCommenters` | 不采纳 | `watch.js` 的 `filterReason` 已经有一套 `allowAuthors` + `ignoreLabels` 语义，新增两个名单要同时改 `normalizeFilters` / `mergeFilters` / `filterReason` / `statusView` / `/state` 投影 / 客户端表单 / JSON 契约 6 处，且 PR 原始实现里「排除 vs 白名单谁优先」自己就改过一次（`bff4d21`）。属于功能增项、不是修 bug，应与「修 bug」分开评审。代价：仍然只能靠 `allowAuthors` 白名单挡人，没有排除名单。 |
+| 作者感知评论探针（取最近 20 条、过滤自身 App 评论、cursor 只由时间组成） | 不采纳 | 与 main 上已有的 `onlyNewComments` 口径**直接冲突**：main 的 cursor 形状是 `c:<sha256(event.channels)>`（`lib/index.js:3327`），`channels` 里**必须带 `count`** —— `test/only-new-comments.test.mjs:144` 有一条专门的回归「同一 timestamp 的第二条评论靠计数继续候选」，正是为了防止同秒两条评论被判成同一版本。PR 把 `channels` 改成只含 `{at}`（`lib/rooms/comment-filter.js` 的 `buildAuthorAwareResult`），这条反向用例会失效，重新引入「同秒第二条评论永久静默」。可以共存，但必须重做 cursor 编码（时间 + 条数 + 通道），那是独立议题。代价：`skipBots` 之外没有更细的评论作者过滤。 |
+
+
 
 ### Added：`session_create` —— 插件现在能自己建会话了
 
