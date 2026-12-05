@@ -57,3 +57,37 @@ test('runningSubagents：宿主不回应时在预算内返回超时标记，不�
   assert.equal(r.known, false, '超时不能当成「确认没有子任务」')
   assert.ok(elapsed < 15000, '必须在预算内返回，实际等了 ' + elapsed + 'ms')
 })
+
+test('sat_presets：宿主预设服务不回应时，在预算内返回并说清「问了没答」', async () => {
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  process.env.DSH_SUPERAGENT_STATE = mkdtempSync(join(tmpdir(), 'preset-hang-'))
+  process.env.DSH_SUPERAGENT_OFFLINE = '1'
+  process.env.DSH_SUPERAGENT_NO_POLL = '1'
+  // 也关掉 patch 来源，逼它走「宿主服务」这条线
+  process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS = '1'
+  try {
+    const mod = await import('../lib/index.js?presethang=' + Date.now())
+    const bag = []
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      // agentPresets 服务存在，但 list() 永不 resolve
+      get: (name) => (name === 'agentPresets' ? { list: () => new Promise(() => {}) } : null),
+      effect: (f) => f(), inject: () => {}, on() {},
+    })
+    const started = Date.now()
+    const j = JSON.parse(String(await bag.find((x) => x.name === 'sat_presets').execute({ format: 'json' })))
+    const elapsed = Date.now() - started
+
+    assert.ok(elapsed < 15000, '必须在预算内返回，实际等了 ' + elapsed + 'ms')
+    assert.equal(j.ok, false, '拿不到宿主列表就要报 ok:false')
+    // 关键区分：「问了没答」不能写成「没有这个服务」
+    assert.ok(/没有回应/.test(j.reason || ''),
+      '要说清是「问了没答」，实际：' + String(j.reason).slice(0, 120))
+    assert.ok(/agentPresets/.test(j.reason || ''), '要点名是哪个候选超时')
+  } finally {
+    delete process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS
+  }
+})
