@@ -51,6 +51,18 @@
       "required": []
     },
     {
+      "name": "session_create",
+      "params": [
+        "format",
+        "preset",
+        "repo",
+        "sessionId",
+        "title",
+        "workdir"
+      ],
+      "required": []
+    },
+    {
       "name": "watch_ack",
       "params": [
         "comment",

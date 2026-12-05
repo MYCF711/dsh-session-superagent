@@ -3,6 +3,64 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.113] - 2026-12-05
+
+### Added：`session_create` —— 插件现在能自己建会话了
+
+**用户原话**：「应该提供创建会话的工具，因为工作区内有全套的 MD 文件和 GitHub 仓库文件」。
+
+此前 SuperAgent 只能把事件分派给**已经存在**的会话：`sessionId` 必须由人在 GUI 里建好再手填。
+缺这一步，「工作区目录 + 全套 MD + GitHub 仓库」这些现成条件用不上 —— 每个仓库都要人工点一次新建会话。
+
+### 能力其实早就有，只是藏在 worker 路径里
+
+宿主确实开放了会话创建，但只在派工单时才被调用：
+
+```js
+workspaceRegistry.create(workdir)              → { id }
+sessionController.create({ sessionId, workspaceId, agentPreset })
+sessionController.resolveAgent(sessionId)      → { agent } | { error }
+```
+
+本版把它提成一个**显式工具** `session_create`，并坚持三条：
+
+| 原则 | 做法 |
+|---|---|
+| **不猜 API** | 每次调用现探服务形状；缺哪个就点名 `workspaceRegistry.create` / `sessionController.create` / `sessionController.resolveAgent`，绝不说「宿主版本不支持」这种查不下去的话 |
+| **不覆盖** | 目标 `sessionId` 已存在就返回 `reused:true` 并**原样保留**，不重建工作区、不改 preset |
+| **建完必须能解析回来** | `created-but-unresolvable` 明确判为**失败** —— 这是最难查的一类假成功 |
+
+### 两个刻意的设计
+
+**`workdir` 必须是绝对路径。** 相对路径会被宿主按**进程 cwd** 解析 ——
+那是唯一一个「用户以为 A、实际 B」的地方，所以直接拒绝，而不是帮忙猜。
+
+**默认 `preset` 是 `standard`，不是 Hub。** Hub 是只读分派器（11 个工具、无执行能力），
+拿它建一个「要干活」的会话，建出来也不能改代码。
+
+### 六种失败各自报什么（都有用例钉住）
+
+| 情况 | code | 说什么 |
+|---|---|---|
+| 宿主没这服务 | `host-capability-missing` | 点名缺的服务 + 让用户去 GUI 手建 |
+| 会话已存在 | （成功）`reused:true` | 「这个会话 id 已经存在，没有覆盖它」 |
+| 宿主拒绝创建 | 宿主原 code | 原样带回 + 「配置没有改动」 |
+| 建了但解析不到 | `created-but-unresolvable` | 「这条不算成功，请到 GUI 确认」 |
+| 解析阶段非 not-found 错 | 宿主原 code | 不硬建（鉴权错时硬建只会造出空壳） |
+| 入参不合法 | `bad-input` | 说清哪一条不合法，不抛异常中断 turn |
+
+### 验证
+
+- 全量 **1548/1548**、fail 0（新增 13 条）
+- preflight 41 项全过
+- **注入验证**：把 `created-but-unresolvable` 改成 `ok:true` → 用例立刻红，还原即绿
+- 契约快照已 `contract.mjs --update`；`package.json files` 与 `sync-profile` TARGETS 均已登记新文件
+
+### 一条观察
+
+写这版时先花了几轮去找「宿主到底有没有这个能力」：ASAR 里官方包是打包态读不到，
+`/api/sessions` 回 401，最后是从**插件自己 worker 路径的既有代码**里确认了 API 形状。
+**当外部文档查不到时，「本仓已有的调用点」比猜更可靠。**
 ## [2.0.112] - 2026-12-05
 
 ### Fixed：12 条守报「已自动停用」却一直在空转
