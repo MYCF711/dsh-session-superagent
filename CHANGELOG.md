@@ -69,8 +69,27 @@ preflight 把**所有** FAIL 子项拼进同一行显示，所以那行字面骗
   四种局面 + 两条护栏 + `--json` 同源全部钉住；不碰本仓 435 个 tag。
 - 全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1557/1557 pass**（原 1550）。
 - `node scripts/preflight.mjs --fast --no-maintenance` → 41 PASS + 3 SKIP。
-- **真正的验收是合并后 main CI 转绿**（前一次 main CI run 47550947643 仍是 failure，
-  文案与本版修复的完全一致，作为对照基线）。
+
+**A/B 对照（同一提交、同一个「零 tag」检出，只换脚本）** —— 这是修复是否成立的直接证据，
+不是「改完之后 CI 绿了」这种事后归因：
+
+| 场景 | ③ 当前版本有 tag | ④ tag 指向 commit | 退出码 |
+|---|---|---|---|
+| **修复前**的脚本 + 零 tag + `CI=true` | FAIL 缺 v2.0.115 | FAIL 解析不出 commit | **1** |
+| **修复后**的脚本 + 零 tag + `CI=true` | PASS（中间态） | PASS（中间态） | **0** |
+
+复刻方式：`git clone` 到临时目录 → `git tag -d $(git tag -l)` 删光全部 tag →
+分别用修复前（`79d3b15`）与修复后的 `scripts/check-maintenance.mjs` 跑 `CI=true node …`。
+修复后那一次整轮 `preflight --fast` 也是 **41 PASS + 3 SKIP、0 项失败**。
+
+**合并后的真实结果**：
+
+- PR CI [47554059051](https://github.com/MYCF711/dsh-session-superagent/actions/runs/47554059051)：`test (22)` / `test (24)` 双绿。
+- main push CI [47554431661](https://github.com/MYCF711/dsh-session-superagent/actions/runs/47554431661)：
+  `event=push`、**conclusion=success**、双 Node 通过 —— 其中「维护一致性」这一步
+  `PASS 版本/tag/CHANGELOG/徽章 对齐`。**这是本项修复第一次在 main 上以绿的形态收尾**
+  （对照：前一次 main push run `47550947643` 同样是这一项、同样那句文案，结论 failure）。
+- npm `latest=2.0.115`，tag / Release `v2.0.115` 均已就位。
 
 
 ## [2.0.114] - 2026-12-06
