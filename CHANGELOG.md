@@ -3,6 +3,76 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.115] - 2026-12-06
+
+### Fixed：main CI 不再因为「发布前还没打 tag」而每条合并都红（79 条失败通知的根因）
+
+**症状**：main 上每一条 `Merge pull request` 触发的 CI 都是 failure。失败项固定是
+
+```
+FAIL 维护一致性   不一致：当前版本有 git tag；tag 指向已提交的 commit
+```
+
+PR 的 CI 永远是绿的（走 `--no-maintenance` 跳过这一项），只有合并进 main 才红 ——
+所以「PR 绿、合并后红」这个形状持续了很久，累计 79 条 `ci_activity` 失败通知。
+
+### 根因：这是发布**时序**，不是版本真的有问题
+
+`check-maintenance.mjs` 的 ③ 要求「本地有 `vX.Y.Z`」、④ 要求「该 tag 指向真实 commit」。
+而 tag 是 `release-gh.mjs` 在**合并之后**才打的：
+
+```
+push main → CI 立刻开始跑 → …若干分钟后 CI 跑完… → release-gh.mjs 才打 tag 并推
+```
+
+CI 检查 ③④ 的那一刻，tag 必然还不存在。**同一个提交手动重跑（`workflow_dispatch`）却是 success**，
+唯一差别就是那时 tag 已经打上了 —— 这就证明了它和代码无关，只和跑的时间点有关。
+
+### 同一行字面里其实是**两条**红，只修一条不够
+
+preflight 把**所有** FAIL 子项拼进同一行显示，所以那行字面骗过了第一轮排查：
+先只放宽 ④ 之后，③ 仍然报「缺 vX」并 `exit 1`，整项照样红、main CI 照样 failure。
+**两个方向都实测过才发现的**（临时克隆里删光 tag，分别用 `CI=true` 与默认环境跑真实脚本）。
+所以 ③④ 必须共用同一份判据。
+
+### 改法：判据按「三种局面」分，严格性一点没退
+
+| 局面 | ③ 当前版本有 tag | ④ tag 指向真实 commit |
+|---|---|---|
+| 有 tag，指向真 commit | PASS | PASS |
+| **无 tag + CI** | **PASS**（写明「发布前中间态」） | **PASS**（同） |
+| 无 tag + 非 CI（本地） | FAIL | FAIL |
+| 有 tag 但解析不出 commit（悬空） | PASS（问的是「有没有」） | **FAIL**（任何环境） |
+| CI + 浅克隆 + 零 tag | **FAIL**（点名 `fetch-depth` 根因） | **FAIL**（同） |
+
+两条关键设计：
+
+1. **只在 CI 上放宽，本地不放宽。** 发版的人在自己机器上没打 tag，必须看到这一条红 ——
+   那是「版本没真发出去」的直接信号，本文件存在的理由。
+2. **放宽必须配一条防失明挡板。** 判据的依据是「CI 检出里能看到历史 tag，只是这个版本还没打」。
+   如果 `ci.yml` 的 `fetch-depth: 0` 被改回默认值 1，检出里**一个 tag 都没有**，③④ 会双双变绿 ——
+   而它们是本仓库唯一检查过「tag 到底存在不存在」的地方，等于把挡板拆了。
+   所以「浅克隆 + 零 tag」不认作中间态，直接红并把根因写进文案。
+   零 tag 但不是浅克隆（全新仓库第一次发版）仍是合法中间态，不受影响。
+
+### 没有做的事（想清楚了的取舍，不是遗漏）
+
+- **没用「远端有没有这个 tag」判断**：会引入竞态。tag 由 `release-gh.mjs` 在 CI **跑着的时候**
+  才推上去，于是同一个提交会时红时绿地取决于「检查 ③ 那一刻远端推完没有」——
+  拿一条稳定的门禁去换一条看运气的门禁，不划算。
+- **没改 `--no-maintenance` 的语义**：PR 分支仍旧完全跳过这一项，一个字没动。
+- **没放宽其他任何检查项**：⑤ 四处版本一致、⑥ 未 bump 提示、⑦ 文档版本行全部原样。
+
+### 验证
+
+- 新用例 `test/check-maintenance-tag.test.mjs`（7 条）在**临时 git 仓库**里跑真实脚本，
+  四种局面 + 两条护栏 + `--json` 同源全部钉住；不碰本仓 435 个 tag。
+- 全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1557/1557 pass**（原 1550）。
+- `node scripts/preflight.mjs --fast --no-maintenance` → 41 PASS + 3 SKIP。
+- **真正的验收是合并后 main CI 转绿**（前一次 main CI run 47550947643 仍是 failure，
+  文案与本版修复的完全一致，作为对照基线）。
+
+
 ## [2.0.114] - 2026-12-06
 
 ### Fixed：`watch_ack` 的长 `note` 不再在 200 字处被静默截断（采纳 PR #81 的一部分）
