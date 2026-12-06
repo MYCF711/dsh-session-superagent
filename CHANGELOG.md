@@ -3,6 +3,80 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.117] - 2026-12-06
+
+### Fixed：issue 守判定读过期快照 —— ack 过的同一批条目被反复唤醒，最后永久静默
+
+**症状**（用户 2026-12-06 报）：Hub 连续**三轮**叫醒同一批条目，而它们的 `acked` 里
+早就记了处理标记：
+
+```
+magpie-croli       acked keys: 3,4,5,6,7,13    cursor: null
+magpie-monkeycode  acked keys: 11,13            cursor: null
+```
+
+**`cursor: null` 不是缺陷**（这一条先纠正任务书里的事实判断）：
+`docs/设计-水位v2与房间划分.md` 公理 1 规定「条目是否新鲜只由该条自己的 cursor 与
+交付/处置记录决定，全局水位只用于首次同步」。v2 里**根本不存在**「推进整页水位」这个动作，
+所以 `entry.cursor` 恒为 `null` 是正常形态、`grep 'entry.cursor = ' lib/index.js` 零命中
+是设计结果。随 v2 一起删掉的 v1 整页推水算法（以及 `watch_ack` 注释里那句
+「防自唤醒已经由『整批都列出去 / 没有积压』时推进」）从未在新代码里存在过 ——
+那条注释已改正，它顺手掩盖了下面这个真故障。
+
+**真根因**：`watch_ack` 走 `readState()` → 改盘 → `writeState()`，拿的是**盘上那份条目**，
+从不碰定时器闭包里的 `entry` 对象；而 issue 轮询路径只在唤醒成功后写盘、**判定前从不回读**。
+于是 ack 写进去的 `handled` 对正在运行的 tick 不可见。真机 `history` 复现出的时序：
+
+```
+01:07:07  唤醒 #11              → tick 内存 obs: delivered={cursor:C, round:8}, handled=null
+01:08:31  会话 watch_ack #11    → 只写盘：handled={cursor:C, round:8}
+01:26:48  冷却(180s)后的下一轮  → 判定读的是那份过期内存快照 ⇒ handled 看不见
+                                   ⇒ 同 cursor 落进 retry ⇒ 再叫醒一次
+01:27:16  第二次唤醒            → 同 cursor 重复投递，retries 1→2、delivered.round 顶高
+之后      retries 打满 ⇒ exhausted ⇒ 这一条从此永久静默
+```
+
+真机状态文件就是这个形状：`magpie-croli` 的 `issue:13` 同时有 `handled.round=7` 与
+`delivered.round=19, retries=2`；`history` 里 01:07:07 与 01:26:48 两次唤醒的是同一批编号。
+PR 守路径（`pollPrOnce` 的 `afterFlush`）一直有回读 `obs`/`round`，issue 路径漏了 ——
+同一份状态在两条路径上有两种新鲜度，「ack 立刻生效」只在 PR 守上成立。
+
+**修复**：`lib/index.js` `pollWithItems()` 入口在**任何新鲜度判定之前**，把盘上 `obs`/`round`
+用 `mergeWatermarkStates` 合并进来（行级 LWW、只前进不后退，与 `persistEntry` →
+`mergePollResult` 是同一个函数，两边口径一致）。两个细节：
+
+- **`undelivered` 显式保回**：`mergeRow()` 见到 `delivered` 就会清掉它（那是 `deliver()`
+  正常写入路径的语义），但这里的合并不是投递 —— 盘上那份可能只是上一次 tick 写的
+  `delivered`，而内存里这一行本轮还没交付。不保回来会被静默吞掉，违反不变式 I4
+  （正好是「legacy 行 + 本轮刚标 undelivered」这一类）。用例 `wake-self-echo` 的 I4 一条就是这样被抓住的。
+- **盘上没有这条时保持原样**：首次轮询 / 刚删除 / 状态文件不可读都不阻断这一轮。
+
+**两条硬要求都有用例锁**（`test/watermark-advance.test.mjs`，3 条）：
+
+1. 「整批列出 + 全部 ack ⇒ 下一轮判 `unchanged`，不再唤醒」—— 直接打生产入口
+   `pollWithItems`，ack 走**真实的只写盘路径**（`readState`/`writeState`），
+   并在用例里断言「前提：tick 内存里此时一条 `handled` 都没有」，
+   否则这样例测不到真故障。另断言 `retries` 不增长、`delivered.round` 不被顶高、
+   **连跑两轮都不唤醒**（一次没唤醒可能只是冷却）。
+2. 「#131 场景不重现」——单条（这里是两条）ack 不推整页 `cursor`、不给没列出的条目
+   凭空建行；只出现在「另有 3 条」里的 #131 下一轮**必须**重新进正文并提交 `delivered`。
+3. 「cap 挡住时不得推进水位」——那轮 fresh 一条都没消费，`obs` 必须为空；
+   之后会话 ack 一条从没被通知过的条目，也不许把整页吞掉；上限窗口过去后 #22 照常交付、
+   已 ack 到当前指纹的 #21 不再重复列。
+
+**变异验证**：临时摘掉入口那段合并（78 行修复里的 17 行）后，
+1 与 3 立即变红、2 保持绿（#131 守的是「别推整页水位」，与本次读取时序无关）。
+
+### 没被弄坏的
+
+- `wake-self-echo` 全部 10 条（含 I4 `undelivered` 必唤醒、批量探测 10 条分组）；
+- `only-new-comments`、`ack-followup`、`unlisted-wake`、`unrouted-concurrency`、
+  `pr-watermark` 的既有断言**一条没放宽**；
+- 2.0.116 的 `selfEcho` 判断（`lib/rooms/watermark-decision.js`）未改动。
+
+`docs/01-架构.md` 的轮询决策链与 `docs/设计-水位v2与房间划分.md` 新增 §三之二 / §三之三
+写清了「`cursor: null` 是正常形态」与「判定前必须合并盘上水位」这两条。
+
 ## [2.0.116] - 2026-12-06
 
 ### Fixed：Hub 自我唤醒循环（「我留言 → 唤醒 → 我又留言 → 再唤醒」）
