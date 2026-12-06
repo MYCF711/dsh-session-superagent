@@ -371,3 +371,38 @@ test('不变式 I4：undelivered（v1 迁移遗留、从未交付）时自己的
 
   assert.equal(sent.length, 1, 'undelivered 是「必唤醒」标记，自评守卫不得覆盖它')
 })
+
+test('批量探测按 10 条分组：请求数是 ceil(N/10)，不是 N（守卫作用域扩大后的上限）', async () => {
+  // buildCommentBatchQuery 的别名上限是 10。超了会「声明 10 个变量却传 N 个参数」
+  // ⇒ GraphQL 报错并退化成逐条 REST（N 次请求）。扩到「已投递未 ack」后
+  // 一个守的 obs 行可能全部进来（真机实测 14 行），所以必须分组。
+  const sent = []
+  const ctx = makeCtx()
+  apply(ctx)
+  const obs = {}
+  const items = []
+  for (let n = 1; n <= 23; n += 1) {
+    const before = issue(n, { labels: [], comments: 1 })
+    const cursor = issueCursor(before, { ackLabel: DEFAULT_ACK_LABEL })
+    obs['issue:' + n] = {
+      cursor,
+      delivered: { cursor, round: 1, at: '2026-12-05T21:54:57.806Z' },
+      handled: null,
+      retries: 1,
+      round: 1,
+    }
+    items.push(issue(n, { labels: [], comments: 2 }))
+  }
+  const entry = makeEntry('o/echo10#s-chunk', { sessionId: 's-echo10', obs })
+  const batches = []
+  const probe = async (_repo, list) => {
+    batches.push(list.length)
+    for (const item of list) item.lastComment = { login: 'me', at: '2026-12-05T22:00:00Z', self: true, images: [] }
+  }
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed(items), null, { wake: captureWake(sent), fetchLastComments: probe })
+  await wait(30)
+
+  assert.deepEqual(batches, [10, 10, 3], '23 条要分成 10 / 10 / 3 三组，且每组都不超过别名上限')
+  assert.equal(sent.length, 0, '全部是自评 ⇒ 一条都不许唤醒')
+})

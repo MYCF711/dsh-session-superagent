@@ -44,6 +44,10 @@ magpie-croli       issue:9   delivered=r3   handled=null  retries=1
   - 放 `delivered` 之前：否则会先落进 retry（冷却后再叫醒），那正是要消除的循环。
 - 守卫**仍只改本轮内存**（`__v2SelfEcho` / `__v2Cursor`），不写任何持久水位；
   探测失败或查不到最后评论 ⇒ **保持唤醒**（宁可多叫一次，不静默）。
+- 批量探测按 **10 条一组**发请求：`buildCommentBatchQuery` 的别名上限是 10，
+  超了会「声明 10 个变量却传 N 个参数」⇒ GraphQL 报错并退化成逐条 REST（N 次请求）。
+  之前 pending 只含已 ack 的行很少超过 10；作用域扩张后一个真机守的 obs 行（实测 14 行）
+  可能全部进来，所以按 `ceil(N/10)` 次请求发，任一组失败只跳过该组。
 
 **没被吞掉的三种情况**（都有用例锁）：对方评论区最新照常唤醒；多轮序列
 「别人评论 → 我回复（不唤醒）→ 别人再评论（唤醒）」；`undelivered`（v1 迁移遗留、
@@ -54,7 +58,7 @@ magpie-croli       issue:9   delivered=r3   handled=null  retries=1
 仍唤醒」的断言已翻转 —— 它编码的正是本次被真机否掉的错误前提。断言强度是提高的
 （由 1 条变 3 条：不唤醒 + `delivered` 不被改写 + 不伪装 `handled`），不是放宽。
 
-**验证**：`npm test` **1562/1562** 全绿；新增 5 条用例（含真机形态复现与多轮序列）。
+**验证**：`npm test` **1563/1563** 全绿；新增 6 条用例（含真机形态复现、多轮序列、批量探测分组上限）。
 文档同步：`docs/设计-水位v2与房间划分.md` §三、`docs/01-架构.md` ③④、
 `docs/kb/filter-explainability.md`（8 种原因 → 9 种，新增「自评」）。
 
