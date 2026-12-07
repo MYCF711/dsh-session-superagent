@@ -10,6 +10,15 @@
 import { wakeCriteria } from '../lib/watch.js'
 import { formatWatchText, mergeWakeTexts, accessNote } from '../lib/watch.js'
 
+// 采样时刻**必须钉死**，不能用 `Date.now()`：
+// 唤醒正文里有一句「躺了 N 天」（`stalenessNote`），N 由「现在 − updated_at」算出 ——
+// 用真实时间的话，这六个样本的文本每天都会变一版，而 `test/wake-sections.test.mjs`
+// 拿它们的 SHA-256 做逐字快照。真机后果（2026-12-07 实测）：**基线 main 上这条用例天天红**
+// —— 快照值是 2026-12-05 算的，隔一天就 31 天、隔两天 32 天。门禁长期带红等于没有门禁。
+//
+// 取 2026-12-05 12:00Z（正是重算那六个哈希的当天），样本内容与历史快照逐字一致。
+const SAMPLE_NOW = Date.parse('2026-12-05T12:00:00Z')
+
 const item = (n, extra = {}) => ({
   number: n,
   title: '第 ' + n + ' 条：修登录流程里的空指针',
@@ -26,6 +35,8 @@ const base = (fresh, options = {}) => ({
   repo: 'acme/widgets',
   fresh,
   options: {
+    // 钉死采样时刻（见 SAMPLE_NOW 的注释）：样本是**快照输入**，不该随真实日期漂移
+    now: SAMPLE_NOW,
     more: 0,
     batchLimit: 5,
     changedTotal: fresh.length,

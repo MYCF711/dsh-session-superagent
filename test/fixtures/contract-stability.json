@@ -53,7 +53,8 @@
   "watch_doctor": {
     "root": {
       "schemaVersion": "stable",
-      "checks": "stable"
+      "checks": "stable",
+      "repoScan": "optional"
     },
     "check": {
       "status": "stable",
