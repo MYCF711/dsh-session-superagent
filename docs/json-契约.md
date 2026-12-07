@@ -73,6 +73,7 @@
 |---|---|
 | `schemaVersion` | 稳定 |
 | `checks` | 稳定 |
+| `repoScan` | 可选 |
 
 **`checks[]` 每条**
 

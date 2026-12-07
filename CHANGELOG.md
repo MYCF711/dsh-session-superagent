@@ -3,6 +3,72 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.118] - 2026-12-07
+
+### Added：`watch_doctor` 会报「有权限但没挂守、且有 open issue/PR」的仓库
+
+**症状**（用户 2026-12-07 报）：「有新的 pr 和 issue，怎么没接进来？」——
+`MYCF711/magpie-dumate-plus` 当时积压 PR #10/#11 与 issue #5/#7/#9，
+**Hub 完全不知道**，因为那个仓库**从来没挂过守**。用户名下 64 个有权限仓库只挂了 6 个，
+而「你还漏了哪些」这件事，之前**没有任何地方会说**。
+
+**做法**：在 `watch_doctor` 末尾追加第 7 段只读诊断（不改既有输出，段落在最后）。
+
+```
+WARN 未挂守 · 外部待处理 6 个仓库 / 8 条 —— 没挂守就不会叫醒任何会话
+  MYCF711/magpie-magicrew-auth  3 条（issue 2 / PR 1）
+    watch_start repo=MYCF711/magpie-magicrew-auth
+  ...
+INFO 未挂守 · 自己发起的残留 10 个仓库 / 19 条（项目会话留下没合并的，不是别人在等你）
+INFO 未挂守扫描：有权限 64 个 · 已挂守 6 个 · 未挂守 58 个 · 有 open 条目 15 个
+     （3 次 API 调用，只读；按 gh 登录账号 MYCF711 区分「别人发的」与「自己留的」）
+```
+
+**为什么必须分两段（这一条纠正了最初的判断）**：open 条目里**自己发起的**与
+**外部用户发起的**性质完全不同 —— 前者是项目会话留下没合并的残留（自己忘了收尾），
+后者才是「别人在等你」。混在一起报会把 24 条自己的残留当成待办砸给用户；
+真实数据是 15 个仓库有 open 条目，其中**只有 6 个仓库的 8 条是外部用户发起的**。
+判据用 `viewer.login`（**查出来的**，不硬编码 `MYCF711`）。
+
+**批量怎么做到 3 次调用**：仓库列表走 REST `user/repos`（权威，含组织团队授权的仓库），
+open 计数与作者走 GraphQL 别名，**每批 50 个仓库并发 4 路**。
+58 个未挂守仓库 = 1 次列表 + 2 次 GraphQL，总耗时约 5.7s（串行 REST 是 58 次、要吃配额也会卡）。
+`issues(states:OPEN)` **不含 PR**，必须与 `pullRequests(states:OPEN)` 分开查，否则少算一半。
+
+**为什么不直接用 `viewer.repositories`（那样 1 次调用就够）**：真机实测两者集合不同 ——
+REST 90 个 / 可推 64 个，GraphQL 只有 82 个，少的正是**组织团队授权**的
+`providers-aaaa/*` 那 8 个；而其中 `providers-aaaa/magpie-qwenapp` 恰好有外部用户
+发起的 PR #1。用 GraphQL 取列表会把真待办静默漏掉 —— 正是这个功能要修的毛病。
+列表走 REST、计数走 GraphQL，两个都不省。
+
+**只读**：全程只有 `gh api` / `gh api graphql`（query），没有任何写请求，不自动挂守；
+有测试断言「调用期间状态文件 mtime 不变、argv 里没有 `-X`/`--method`、stdin 不是 mutation」。
+
+**降级**：拉列表失败 / GraphQL 全失败 → `repoScan.scanned=false` 并给原因（**不说成「没有问题」**）；
+单个仓库查不到 → 只跳过它并计入「N 个查询失败」；桩直接抛异常 → 也只在段内报「内部错误」。
+
+**JSON 契约**：新增 `repoScan` 字段（**实验**，`format=json` 时出现；指定 `repo` 时为 `null`），
+`checks[]` 仍是主口径。已同步 `docs/json-契约.md` 与 `test/fixtures/contract-stability.json`。
+
+**测试**：新增 `test/repo-scan.test.mjs` 8 条（只报第 2 个仓库 / 自留与外部不混 /
+API 失败降级 3 种 / 单仓库失败不扩散 / 只读断言 / 指定 repo 跳过 / 上限汇总 / 半个覆盖），
+全量 1566 → **1574**。
+
+### Fixed：`wake-samples` 快照天天红 —— 样本里带了「躺了 N 天」
+
+`test/wake-sections.test.mjs` 用六个样本的 SHA-256 做逐字快照，而样本里有一句
+「躺了 N 天」（`stalenessNote` 按 `now − updated_at` 算）。`scripts/wake-samples.mjs`
+不传 `now`，于是 **N 每天 +1**：基线 main 上这条用例**天天红**（快照值是 2026-12-05
+算的，隔一天 31 天、隔两天 32 天），门禁长期带红等于没有门禁。
+现在把采样时刻钉死为 `SAMPLE_NOW = 2026-12-05T12:00:00Z`（正是重算那六个哈希的当天），
+哈希与历史快照逐字一致。**这是既有红项，不属本次功能**，但顺手修掉零代价。
+
+### Fixed：`lib/repo-scan.js` 进发布契约
+
+新增运行时模块必须进 `package.json.files` 与 `scripts/sync-profile.mjs` 的 `TARGETS`，
+否则发布后 import 才炸、profile 也拿不到这个文件 —— 三条派生门禁当场点名。
+
+
 ## [2.0.117] - 2026-12-06
 
 ### Fixed：issue 守判定读过期快照 —— ack 过的同一批条目被反复唤醒，最后永久静默
