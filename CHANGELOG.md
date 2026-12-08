@@ -3,6 +3,25 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.119] - 2026-12-08
+
+### Fixed
+
+- **`Ticket 登记失败（唤醒已送达）：cannot get property "sessionController" without inject`**
+  （真机 2026-12-08：面板显示「异常 · 轮询停了」，而唤醒**其实已经发出去**了）。
+  Cordis 的 Context 是代理：**未在 `inject` 里声明的服务，直接读属性会抛**，`ctx.get(name)` 才是
+  可选服务入口。本插件 `inject = ['tools','agents','webServer']`，不含 `sessionController`，
+  但有 4 处直接读它：
+  - `recordRuntimeDelivery`（唤醒送达后登记 Ticket）—— 真机命中的就是这一处；
+  - snapshot 里的 executor 健康项（`!ctx.sessionController`）；
+  - `createDshExecutor` 的 `requireHost()`（`ctx[name]`）；
+  - `createSessionCreator` 的 `service()` 兜底（`ctx[name]`）。
+  这些服务全是**可选**的（宿主没提供就退回 inline，或明确报「缺能力」），所以统一改成经
+  `ctx.get(name)` 读取 + 属性访问外包 `try/catch`。唤醒的送达判定不再被「登记告警」打断，
+  也就不会再被记成「异常 / 轮询停了」。
+  新增 4 条用例，用一个**像 Cordis 代理一样会抛**的 ctx 钉住：缺服务时降级成「缺能力」、
+  提供时照常挂 executor、以及 `recordRuntimeDelivery` 在该代理下不抛。
+
 ## [2.0.118] - 2026-12-07
 
 ### Added：`watch_doctor` 会报「有权限但没挂守、且有 open issue/PR」的仓库
