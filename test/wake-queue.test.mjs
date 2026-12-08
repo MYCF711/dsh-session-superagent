@@ -123,3 +123,43 @@ test('busy 结算不写 lastError（review medium）', async () => {
   assert.equal(out.bumpBackoff, false, 'busy 不能退避')
   assert.equal(out.lastWakeCount, 2, '保留上一批成功唤醒的条数')
 })
+
+test('守被暂停后，排队中的唤醒必须丢弃（面板写着「已停用 · 不唤醒」）', async () => {
+  // 真机（2026-12-08，iJetLi/dsh-providers-hub）：14:25 因「会话正忙」入队，
+  // 用户在 14:29 之前点了暂停（状态 `enabled=false`），队列仍在 14:29 送达、history 记 ok:true，
+  // 而面板写着「已停用 —— 不轮询也不唤醒」。原因是暂停只停了定时器，队列项不知道来源守已关。
+  const sent = []
+  const agent = { status: 'running', followup: (msg) => sent.push(msg.content[0].text) }
+  const ctx = makeCtx(agent)
+  apply(ctx)
+  const settled = []
+  // key 用生产形状：`<watcherId>|<numbers>`（PR 守是 `pr|<watcherId>|…`）
+  __test.wakeMerged(ctx, 's1', '暂停前排队的事件', (r) => settled.push(r), 'o/r#s1|7@2026-12-08T00:00:00Z')
+  await wait(25)
+  assert.equal(__test.wakeQueueCount('s1', ctx), 1, '忙时应入队')
+
+  __test.writeState({ watchers: { 'o/r#s1': { id: 'o/r#s1', repo: 'o/r', enabled: false } } })
+
+  agent.status = 'idle'
+  await __test.flushWakeQueue(ctx, 's1')
+  await wait(20)
+
+  assert.deepEqual(sent, [], '已暂停的守不许再唤醒：' + JSON.stringify(sent))
+  assert.equal(__test.wakeQueueCount('s1', ctx), 0, '队列项应被丢弃')
+  assert.equal(settled.at(-1).ok, false, '丢弃必须如实回调失败：' + JSON.stringify(settled.at(-1)))
+  assert.match(String(settled.at(-1).reason), /已暂停/, '回调里要说明原因：' + settled.at(-1).reason)
+})
+
+test('反向：守仍启用时，排队的事件照常送达（不能把暂停判断做成误伤）', async () => {
+  const sent = []
+  const agent = { status: 'running', followup: (msg) => sent.push(msg.content[0].text) }
+  const ctx = makeCtx(agent)
+  apply(ctx)
+  __test.writeState({ watchers: { 'o/r#s2': { id: 'o/r#s2', repo: 'o/r', enabled: true } } })
+  __test.wakeMerged(ctx, 's1', '正常排队的事件', () => {}, 'o/r#s2|8@2026-12-08T00:00:00Z')
+  await wait(25)
+  agent.status = 'idle'
+  await __test.flushWakeQueue(ctx, 's1')
+  await wait(20)
+  assert.deepEqual(sent, ['正常排队的事件'], '启用中的守必须照常送达')
+})
