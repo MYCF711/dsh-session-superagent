@@ -29,6 +29,24 @@
   现在 PR 行首写成 **`PR #191`**，issue 保持 `#7` 不变；行中间的 `(PR)` 去掉（草稿仍标
   `(PR 草稿)`）。新增 2 条用例钉住：PR 行必须以 `PR #n` 开头、issue 行不受影响。
 
+- **Gitee 守的唤醒一直叫模型「写回 GitHub」；结构化事实把 PR 判成 issue**（2026-12-08 对抗审计
+  打穿，与上面那条「分不清 PR/issue」是同一问题的另外两半）。
+  ① `lib/watch.js` 早就有 `options.provider === 'gitee'` 分支，但生产入口 `lib/index.js` 的
+  `wakeOptions` **从来没传 `provider`** —— 分支是死的，Gitee 守也被叫去「写回 GitHub」；
+  ② `wakeSourceFacts` 只看首行前缀（`【PR 响应】` → pr，其余 → issue），而 **issue 守也会监控
+  到 PR**，那时首行仍是 `【主理鱼】`，于是 `cause` 判成 issue，Hub 按 `cause:issue` 规则把
+  「PR 里的新留言」路由到 issue 会话 —— 用户在 PR 里等回复，会话却在处理 issue。
+  修：`wakeOptions.provider = entry.provider`；`cause` 同时认条目行（整批都是 `PR #n` 才判 pr，
+  混合批次保守判 issue）。新增 5 条用例（含反向：旧格式只有行中 `(PR)` 不能误判）。
+
+- **全量门禁在「机器上没装 desktop profile」时恒红，且是一条僵尸检查**（2026-12-08 审计发现）。
+  `scripts/sync-profile.mjs --check` 把默认 profile 硬编码成 `desktop`；本机只装了 `web` / `webgo`
+  时它 exit 1、输出「找不到 profile 安装目录」（**不含**「断链」二字），于是
+  `scripts/verify-gates.mjs` 第 ⑬ 项（往 `lib/index.js` 注入一条断链 import，期望 `/断链/` 命中）
+  永远匹配不到 —— 注入验证是死的（20/21），而全量 `preflight` 在本机/干净 CI 上恒红。
+  修：`--check` 在 desktop 不存在时扫描 `profiles/*` 取一个真实安装；`verify-gates` 在完全没有
+  profile 时按 SKIP 处理（「无法验证」不该判成「检查失败」）。修完 21/21 全活。
+
 ## [2.0.118] - 2026-12-07
 
 ### Added：`watch_doctor` 会报「有权限但没挂守、且有 open issue/PR」的仓库

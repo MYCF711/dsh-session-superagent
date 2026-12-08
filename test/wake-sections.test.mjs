@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { buildWakeSections, formatWatchText, wakeCriteria } from '../lib/watch.js'
 import { buildSamples } from '../scripts/wake-samples.mjs'
@@ -49,6 +50,23 @@ test('issue 行保持原样：`#n [open] … (issue)`（PR 的改动不许波及
   const row = text.split('\n').find((line) => line.includes('#7'))
   assert.match(row, /^#7 \[open\] 修登录/, 'issue 行不变：' + row)
   assert.match(row, /\(issue\)/)
+})
+
+test('gitee 守的收尾行说「写回 Gitee」；生产调用链必须真的传 provider', () => {
+  // 2026-12-08 对抗审计：`buildWakeSections` 里早就有 `options.provider === 'gitee'`
+  // 这个分支，但生产入口 `lib/index.js` 的 wakeOptions **从来没传 provider** ——
+  // 分支是死的，Gitee 守的唤醒一直写「写回 GitHub」。
+  // 一半的用例传 `{ provider: 'gitee' }` 反而是生产走不到的参数，属于假通过。
+  const text = formatWatchText('o/r', [makeItem(7)], { provider: 'gitee' })
+  assert.match(text, /写回 Gitee/)
+  assert.equal(/写回 GitHub/.test(text), false, 'Gitee 守不许被叫去写回 GitHub')
+
+  // 钉住生产调用链：wakeOptions 必须带 provider，否则上面那条分支永远是死的。
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const start = src.indexOf('const wakeOptions = {')
+  assert.ok(start > 0, '找不到 wakeOptions 定义')
+  const block = src.slice(start, src.indexOf('\n  }', start))
+  assert.match(block, /provider:\s*entry\.provider/, 'wakeOptions 必须带 provider：' + block.slice(0, 240))
 })
 
 test('buildWakeSections：全量 section 顺序稳定，形状统一且可重复', () => {
