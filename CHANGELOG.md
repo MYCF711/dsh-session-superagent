@@ -22,6 +22,13 @@
   新增 4 条用例，用一个**像 Cordis 代理一样会抛**的 ctx 钉住：缺服务时降级成「缺能力」、
   提供时照常挂 executor、以及 `recordRuntimeDelivery` 在该代理下不抛。
 
+- **PR 在唤醒文本里只写成 `#191`，模型分不清 issue 还是 PR**（真机 2026-12-08：监控 Gitee
+  仓库收到 PR #191 的唤醒，模型当成 issue 去查 `GET /issues/191` —— Gitee 的 PR 编号与 issue
+  编号**不共用**，直接 404，于是它回头问用户「这条到底是什么、是谁关的、要不要重开」）。
+  根因：`buildWakeSections` 的行首只写 `#${number}`，`(PR)` 落在标题**之后**，一眼看不出。
+  现在 PR 行首写成 **`PR #191`**，issue 保持 `#7` 不变；行中间的 `(PR)` 去掉（草稿仍标
+  `(PR 草稿)`）。新增 2 条用例钉住：PR 行必须以 `PR #n` 开头、issue 行不受影响。
+
 ## [2.0.118] - 2026-12-07
 
 ### Added：`watch_doctor` 会报「有权限但没挂守、且有 open issue/PR」的仓库

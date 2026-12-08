@@ -23,6 +23,34 @@ const getSection = (sections, id) => {
   return found
 }
 
+test('PR 在行首标明「PR #n」，不许只写 #n（模型会去查 /issues/n）', () => {
+  // 真机（2026-12-08，Gitee PR #191）：唤醒文本以 `#191 [open]` 开头，模型据此调用
+  // `GET /issues/191` —— Gitee 的 PR 与 issue 编号**不共用**，直接 404，
+  // 于是模型困惑「这是 issue 还是 PR」并回头问人。`(PR)` 放在行中间拦不住。
+  const pr = {
+    ...makeItem(191, ' feat(qurwork): 接入 QuWork'),
+    pull_request: { html_url: 'https://gitee.com/o/r/pulls/191' },
+    html_url: 'https://gitee.com/o/r/pulls/191',
+  }
+  const lines = buildWakeSections('o/r', [pr], {}).map((section) => section.lines.join('\n')).join('\n')
+  const row = lines.split('\n').find((line) => line.includes('#191'))
+  assert.ok(row, '应有 #191 的行：' + lines)
+  assert.match(row, /^PR #191 \[open\] /, 'PR 行必须以 `PR #n` 开头：' + row)
+  assert.equal(/\n#191 \[open\]/.test(lines), false, '不许再出现以 #191 开头（像是在说 issue）的行')
+  // 行中间不再重复 (PR)，但草稿要标明
+  const draft = { ...pr, draft: true }
+  const draftRow = formatWatchText('o/r', [draft], {}).split('\n').find((line) => line.includes('#191'))
+  assert.match(draftRow, /^PR #191 \[open\] /, '草稿 PR 也要以 `PR #n` 开头：' + draftRow)
+  assert.match(draftRow, /\(PR 草稿\)/)
+})
+
+test('issue 行保持原样：`#n [open] … (issue)`（PR 的改动不许波及 issue）', () => {
+  const text = formatWatchText('o/r', [makeItem(7, '修登录')], {})
+  const row = text.split('\n').find((line) => line.includes('#7'))
+  assert.match(row, /^#7 \[open\] 修登录/, 'issue 行不变：' + row)
+  assert.match(row, /\(issue\)/)
+})
+
 test('buildWakeSections：全量 section 顺序稳定，形状统一且可重复', () => {
   const items = [makeItem(1), makeItem(2)]
   const isolation = { dir: 'D:/tmp/wake', branch: 'zhuli/wake' }
@@ -150,7 +178,7 @@ test('formatWatchText 与 0.9.261 旧实现的六个 wake-samples 快照逐字�
     ["① 1 条 issue", 'ab87bf7c857ee023fc089fb18451d15565ed33f4895376380507c81ae765a121'],
     ["② 7 条（超过 batchLimit=5）", '0eef0bcbab97ddac9577d21dfb1818ffe91028302b2118bde582fa384841184d'],
     ["③ 带客户目标", 'c050f2c35fb11badf2d49112197af9e02166dbec4bccfcd955ece7699258b379'],
-    ["④ PR + CI 状态", 'b1eb734589cdb6fc57354646918904e8a1b188fe2782d4bead307ba7f127c390'],
+    ["④ PR + CI 状态", '5d70a870109296d3ff0eb9aab1225461b522a1b4aaa7d48b3a3f5327fff6723c'],
     ["⑤ 带跳过原因", 'd397dbd17fdf4dac1b1323d28601532be619a26128a13c8ed4fb2153211afc63'],
     ["⑥ 150 字标题 + 长目标", '5a9674a889e8fe4709b1be34c59c561154b06f0a507b8c00297f0518ef365838'],
   ]
