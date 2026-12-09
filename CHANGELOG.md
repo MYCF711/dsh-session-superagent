@@ -3,6 +3,76 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.119] - 2026-12-09
+
+### Fixed：会话明明还在磁盘上，却被判「已删除」→ 守全被自动停用
+
+**症状**（用户 2026-12-09 报「我的 superagent 全部停了」）：10 条守全部 `enabled:false`、
+`autoStopReason: session-missing`，停止时间集中在 12-07 14:11~15:24。
+但**会话是活的** —— 用户就在 `session-9e779b10-…` 里运行，手工 `resume` 后 6 条立刻恢复轮询。
+
+**根因**（`lib/index.js` 两处会话存活检查）：判据只查宿主内存。
+
+```js
+const aliveNow = aliveAgents.get(entry.sessionId)   // 宿主重启后 = undefined
+if (entry.executionMode !== 'worker' && !aliveNow) { ... session-missing ... }
+```
+
+宿主重启后旧会话不在内存里，**磁盘数据却完好**（真机实测那 10 条守的会话目录全在，
+`session.v4.jsonl.zstd` 一个不缺）—— 于是一个活会话被判「已删除」，
+满 60 分钟宽限就 `autoStopMissingSession()` 把它停掉。
+
+**更糟的是文案**：「会话已归档或删除」是**错误的事实陈述**。用户会以为会话被删了，
+去重建会话、丢掉全部上下文。这比「不方便」严重得多。
+
+**修法**（用户拍板的方案 3 —— 落盘证据判断）：
+
+| 内存 | 磁盘 | 旧行为 | 新行为 |
+|---|---|---|---|
+| 有 | — | 正常 | 正常（不变） |
+| 无 | **有** | 判 `session-missing`，60 分钟后**自动停用** | `session-on-disk`：**不停用、不判死**，会话重新挂上就自动恢复 |
+| 无 | **无** | 判 `session-missing`，自动停用 | 同旧行为（真正归档/删除才停） |
+
+落到代码三处：
+
+1. **`sessionExistsOnDisk(sessionId)`**（`lib/index.js`，紧邻 `sessionTitle`）：判据**只到文件存在**
+   ——`$DSH_HOME/sessions/<group>/<sessionId>/session.v4.jsonl.zstd` 在即算存在。
+   不解压、不读内容（那是 `sessionTitle()` 的活，代价大）。
+2. **`sessionPresence(ctx, sessionId)`**：把「内存有没有 / 磁盘有没有」分开返回，
+   顺带修掉 `sessionTitle` 里那份**逐条 `existsSync` 的索引**（见下条）。
+3. 两处存活检查（「本轮没有新条目」与「有内容要投递」）都改用 `sessionPresence`；
+   `reportSessionMissing()` 收口「宽限期 / 报错 / 自动停用」三种结局，文案与条件不再各写一份。
+
+**为什么不拖慢 `/state`**（这条是硬约束）：原 `sessionTitle()` 的索引构建是
+**逐条 `existsSync`** —— 本机 7457 个会话实测 **449ms**；改成「两次 readdir 建 `sessionId → group 目录`
+索引 + 命中后一次单文件 `existsSync`」后建索引 **8ms**、之后 200 次查询 **8ms**。
+两个缓存各自独立 TTL（60 秒），**miss 也走负缓存**（`sessionTitle` 那段注释记的坑：
+有一个 watcher 会话不存在时，每次 `/state` 全量重建会把 0.6ms 拖成 130-500ms）。
+新增用例断言「TTL 内查 50 次只重建一次索引」，未命中也一样。
+
+**文案改准**：新增 `session-on-disk` 一档（面板 `DEFER_CALM` 里归「等待中」而非「异常」），
+说的是「会话数据还在磁盘上，但当前没挂进宿主（宿主重启过，或那个会话窗口没打开）——
+这条守会一直留着、不停用，会话重新打开就自动恢复」。**不提 `watch_stop`**：这条守没坏。
+只有内存、磁盘都没有时才保留「会话已归档或删除」。
+
+**测试**（`test/session-on-disk.test.mjs`，6 条）：内存无+磁盘有 → 不判 missing、不停用；
+内存无+磁盘无 → 仍判 missing 并自动停用（放宽判据不等于把故障检测废掉）；
+内存有 → 不回归；磁盘检查复用 TTL 缓存（50 次查询只重建一次）；
+**注入验证**（把 `sessionExistsOnDisk` 短路成 false → 前一条用例立刻变红，
+证明断言真的依赖磁盘判据，不是假绿）；投递路径同样不判死。
+既有 `session-missing-empty-poll` 四条用例一字未改、全部仍绿。
+
+**真机回归**：对当前 6 条运行中的守，在「内存全空（模拟宿主重启）」下逐个跑真实 `pollWithItems`：
+6/6 判为 `session-on-disk`、无一条被停用；会话在内存时 6/6 健康（无回归）；
+12 轮轮询全程只重建索引 **1 次**。真实 `watchers.json` 未被改动（验证全在隔离临时目录）。
+
+### Changed：`sessionTitle` 的会话索引改为「→ 目录」（不再逐条 `existsSync`）
+
+同一份索引同时服务「读会话标题」与「判会话是否存在」，形态从
+「`sessionId → 日志绝对路径`」改成「`sessionId → 所在 group 目录`」，
+路径由调用方拼。收益：7457 会话建索引 449ms → 8ms，两个功能共用一次扫描。
+行为不变（命中后仍做一次单文件存在判断），`test/routes.test.mjs` 的会话标题用例照旧通过。
+
 ## [2.0.118] - 2026-12-07
 
 ### Added：`watch_doctor` 会报「有权限但没挂守、且有 open issue/PR」的仓库
