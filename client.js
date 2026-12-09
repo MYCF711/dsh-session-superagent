@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.118'
+    const CLIENT_VERSION = '2.0.119'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -3807,6 +3807,9 @@ window.__ModuleLoader__.load({
         'cap-session': '撞会话上限',
         'cap-watcher': '撞单守上限',
         busy: '会话忙',
+        // 会话数据在磁盘上还在、只是没挂进宿主（宿主重启 / 窗口没打开）。
+        // 与「会话已不在」必须分开：那是错误的事实陈述，会让人以为会话被删了。
+        'session-on-disk': '会话没挂在宿主里（数据还在）',
       }
       const [snap, setSnap] = useState({ loading: true, error: null, body: null })
       const [tab, setTab] = useState('overview')
@@ -4439,7 +4442,11 @@ window.__ModuleLoader__.load({
       // 渲染成故障，用户以为守挂了。按 deferReason 分档：等待用中性灰，只有
       // timeout / truncated / admission / session-missing 这类才用警告色。
       const DEFER_CALM = new Set(['active-hours', 'ratelimit', 'quota', 'unchanged', 'observe',
-        'cap-session', 'cap-watcher', 'busy', 'etag-stale'])
+        'cap-session', 'cap-watcher', 'busy', 'etag-stale',
+        // 会话数据还在、只是没挂进宿主：这是**等待**不是故障。
+        // 旧行为把这种情况归到 session-missing 并亮红，用户看到的是一排「异常」，
+        // 而其中一条会话其实就开着 —— 这正是 2026-12-09「我的 superagent 全部停了」的观感来源。
+        'session-on-disk'])
       const pauseNote = (watcher) => {
         if (watcher.enabled === false) {
           return h('div', { className: 'dt-ticket-note' }, '已停用 —— 不轮询也不唤醒；点「恢复」继续')
