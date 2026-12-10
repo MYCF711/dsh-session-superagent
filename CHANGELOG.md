@@ -3,6 +3,67 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.122] - 2026-12-11
+
+> 修一个**让主理鱼完全失效**的真 bug：守全部 `enabled=true`、`err=无`、在实时轮询，
+> **却一条动态都送不出来**。面板上一切正常，所以它静默了很多轮。
+
+### Fixed
+
+- **`session-on-disk` 是终态 ⇒ 守永久静默**（2026-12-11 真机：重启 DSH 加载 2.0.121 后，
+  6 条守全部卡在 `deferReason: session-on-disk`，`magpie-croli` 的 `lastWake` 停在 5 天前）。
+
+  根因是**两层**，缺一不可：
+
+  1. `sessionPresence()` 判「会话在不在内存里」只有 `agents.get()` 一条路。
+     `get(id)` 的实现是 `return this.store.get(id)?.agent`（`dsh-agent/lib/index.js:596`）——
+     只查宿主内存 Map，**不查磁盘、不查 sessionQuery**；而定时器回调跑在非活跃上下文里，
+     `ctx.get(name, strict=true)` 在提供方 fiber 非 active 时静默返回 `undefined`
+     （`cordis/lib/index.js:1347-1360`），连 `get()` 都调不到。
+  2. **真正致命的那层**：就算服务拿到了、只是 store 里没这个会话，旧代码也照样写一句
+     「打开会话就自动恢复」然后 `return` —— **return 之前从不尝试恢复**。
+     而一条主理鱼守盯的正是用户本来就在用的会话：宿主重启后它不会被重新挂上，
+     也没人会为了一条不响的守专门去开窗口 ⇒ **defer 变成永久静默**。
+
+  修法三件：
+  - **`findLiveAgent()`**：`get()` 拿不到时用宿主的 `list()` 兜底（`dsh-agent/lib/index.js:614`，
+    读同一个 store 的数组形态），先按 `agent.id`、再按 `session.id` 匹配；
+  - **`recoverOrDeferSession()`**：磁盘证据在 ⇒ 用宿主自己的
+    `sessionController.resolveAgent()` 把会话**重新挂上**（官方 `dsh-schedule` 的定时唤醒
+    走的就是这条路，`dsh-schedule/lib/index.js:1576`；语义见
+    `dsh-api-session-controller/lib/types/agent.js:210-227`），**恢复成功后同一轮就投递**；
+    带 5 秒看门狗，失败原样降级成 defer 并写清真实原因，不判死、不停用；
+  - **文案分家**：「拿不到 agents 服务」（插件侧，重载 DSH）与「会话没打开」（用户侧，开窗口）
+    是两种完全不同的故障，不再共用一句话 —— 上一轮排查正是被那句含糊话带偏的。
+    新增 `agents-unavailable` 这一档 `deferReason`。
+
+  新增 `test/session-on-disk-recovery.test.mjs` **11 条**：三个场景（内存有 / 内存无磁盘有 /
+  内存无磁盘也无）各自钉死，外加「拿不到服务时的文案」「`list()` 兜底」「恢复失败不是终态」，
+  以及一条**注入验证**（把恢复拆掉 ⇒ 场景二的核心断言必须变红）。
+
+  真机等价验证（真实 `watchers.json` 只读副本 + 真实磁盘会话，同一份真实守状态）：
+
+  ```
+  修复前  defer = session-on-disk   投递 = 0
+  修复后  defer = null              投递 = 1   事件 = [session-recovered]
+  ```
+
+- **#80 同源修复：宿主重启后守仍绑旧 sessionId，被判「目标会话不在宿主里」**
+  （Hub 场景：接收会话重启 → 守报「会话已不在」，Hub 活着但整条链路死）。
+  根因与上一条**完全相同**：`resolveSessionTarget()` / `unwakeableTargetReason()`
+  判「目标在不在」也只有 `agents.get()` 一条路，而宿主重启后旧会话不在内存 store 里 ——
+  磁盘数据却完好无损。现在两处改用**同一个** `findLiveAgent`（get + list 兜底）+ 磁盘证据：
+  拿得到就放行；拿不到但磁盘在也放行（投递时会自动挂回来）。
+  按磁盘证据放行时**必须可见**：`watch_start` / `watch_pr_start` 的回执都带
+  `sessionNote`（JSON）或 `NOTE` 行（文本），文案抽成 `REVIVED_SESSION_NOTE` 一处。
+  新增 4 条用例钉住（放行 / 两边都没有仍然拒绝 / 活会话不标记 revived / list 兜底一致性）。
+
+### 说明
+
+本版**没有**改动唤醒文本、水位推进、ack 语义或面板渲染 —— 只改「目标会话找不找得到」与
+「defer 是不是终态」。既有 6 条 `session-on-disk` 用例与 17 条 `watch-target-session` 用例
+原样通过（向后兼容）。
+
 ## [2.0.121] - 2026-12-11
 
 > 本版主体来自外部贡献者 [@iJetLi](https://github.com/iJetLi) 的
