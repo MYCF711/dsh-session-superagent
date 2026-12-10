@@ -3,6 +3,73 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.121] - 2026-12-11
+
+> 本版主体来自外部贡献者 [@iJetLi](https://github.com/iJetLi) 的
+> [#206](https://github.com/MYCF711/dsh-session-superagent/pull/206)（5 个 fix + 17 条用例）。
+> 合入时做了三件事：**重编号**（#206 原写 2.0.119，而 2.0.119 / 2.0.120 已被占用 → 2.0.121）、
+> **补一条同一根因的遗漏面**（溢出行的 PR 编号仍写成裸 `#n`，见末条）、
+> **复核每处改动在合并后的 main 上仍成立**。原作者的用例全部原样保留。
+
+### Fixed
+
+- **`Ticket 登记失败（唤醒已送达）：cannot get property "sessionController" without inject`**
+  （真机 2026-12-08：面板显示「异常 · 轮询停了」，而唤醒**其实已经发出去**了）。
+  Cordis 的 Context 是代理：**未在 `inject` 里声明的服务，直接读属性会抛**，`ctx.get(name)` 才是
+  可选服务入口。本插件 `inject = ['tools','agents','webServer']`，不含 `sessionController`，
+  但有 4 处直接读它：
+  - `recordRuntimeDelivery`（唤醒送达后登记 Ticket）—— 真机命中的就是这一处；
+  - snapshot 里的 executor 健康项（`!ctx.sessionController`）；
+  - `createDshExecutor` 的 `requireHost()`（`ctx[name]`）；
+  - `createSessionCreator` 的 `service()` 兜底（`ctx[name]`）。
+  这些服务全是**可选**的（宿主没提供就退回 inline，或明确报「缺能力」），所以统一改成经
+  `ctx.get(name)` 读取 + 属性访问外包 `try/catch`。唤醒的送达判定不再被「登记告警」打断，
+  也就不会再被记成「异常 / 轮询停了」。
+  新增 4 条用例，用一个**像 Cordis 代理一样会抛**的 ctx 钉住：缺服务时降级成「缺能力」、
+  提供时照常挂 executor、以及 `recordRuntimeDelivery` 在该代理下不抛。
+
+- **PR 在唤醒文本里只写成 `#191`，模型分不清 issue 还是 PR**（真机 2026-12-08：监控 Gitee
+  仓库收到 PR #191 的唤醒，模型当成 issue 去查 `GET /issues/191` —— Gitee 的 PR 编号与 issue
+  编号**不共用**，直接 404，于是它回头问用户「这条到底是什么、是谁关的、要不要重开」）。
+  根因：`buildWakeSections` 的行首只写 `#${number}`，`(PR)` 落在标题**之后**，一眼看不出。
+  现在 PR 行首写成 **`PR #191`**，issue 保持 `#7` 不变；行中间的 `(PR)` 去掉（草稿仍标
+  `(PR 草稿)`）。新增 2 条用例钉住：PR 行必须以 `PR #n` 开头、issue 行不受影响。
+
+- **Gitee 守的唤醒一直叫模型「写回 GitHub」；结构化事实把 PR 判成 issue**（2026-12-08 对抗审计
+  打穿，与上面那条「分不清 PR/issue」是同一问题的另外两半）。
+  ① `lib/watch.js` 早就有 `options.provider === 'gitee'` 分支，但生产入口 `lib/index.js` 的
+  `wakeOptions` **从来没传 `provider`** —— 分支是死的，Gitee 守也被叫去「写回 GitHub」；
+  ② `wakeSourceFacts` 只看首行前缀（`【PR 响应】` → pr，其余 → issue），而 **issue 守也会监控
+  到 PR**，那时首行仍是 `【主理鱼】`，于是 `cause` 判成 issue，Hub 按 `cause:issue` 规则把
+  「PR 里的新留言」路由到 issue 会话 —— 用户在 PR 里等回复，会话却在处理 issue。
+  修：`wakeOptions.provider = entry.provider`；`cause` 同时认条目行（整批都是 `PR #n` 才判 pr，
+  混合批次保守判 issue）。新增 5 条用例（含反向：旧格式只有行中 `(PR)` 不能误判）。
+
+- **全量门禁在「机器上没装 desktop profile」时恒红，且是一条僵尸检查**（2026-12-08 审计发现）。
+  `scripts/sync-profile.mjs --check` 把默认 profile 硬编码成 `desktop`；本机只装了 `web` / `webgo`
+  时它 exit 1、输出「找不到 profile 安装目录」（**不含**「断链」二字），于是
+  `scripts/verify-gates.mjs` 第 ⑬ 项（往 `lib/index.js` 注入一条断链 import，期望 `/断链/` 命中）
+  永远匹配不到 —— 注入验证是死的（20/21），而全量 `preflight` 在本机/干净 CI 上恒红。
+  修：`--check` 在 desktop 不存在时扫描 `profiles/*` 取一个真实安装；`verify-gates` 在完全没有
+  profile 时按 SKIP 处理（「无法验证」不该判成「检查失败」）。修完 21/21 全活。
+
+- **暂停（停用）之后仍会收到唤醒**（真机 2026-12-08：面板写着「已停用 —— 不轮询也不唤醒」，
+  却仍收到「【主理鱼】iJetLi/dsh-providers-hub 有 2 条新动态」）。状态里 `enabled=false`，但
+  `history` 显示 14:25 因「会话正忙」入队、14:29 送达（`ok:true`）—— **暂停只停了定时器，排队中的
+  唤醒不知道来源守已经关了**。修两层：① `flushWakeQueue` 出队前按队列项的来源守
+  （key 形状 `<id>|…` / `pr|<id>|…`）确认仍启用，停用则丢弃并如实回调失败（不推进水位，
+  恢复后会重新判断）；② `pollWithItems` / `pollPrOnce` 在真正投递前再查一次 `entry.enabled`，
+  覆盖「暂停发生在这一轮在途期间」。新增 2 条用例（含反向：启用中照常送达）。
+
+- **（维护者补充，同一根因的遗漏面）溢出行的 PR 编号仍写成裸 `#n`**。
+  #206 把**条目行**的行首改成了 `PR #n`，但同一批里 `（另有 N 条：#192，处理完这批再看）`
+  那一行仍旧只写 `#192` —— 模型看到它照样会去查 `GET /issues/192`（Gitee 上 404），
+  与 #206 要修的是同一个根因、同一种后果，只是发生在**溢出项**上；PR 里没有覆盖到。
+  修：`lib/watch.js` 的 `restNumbers` 支持 `{number, isPr}` 形状（旧 `number[]` 继续可用），
+  并由 `lib/index.js` 的 `wakeOptions` **真的传入**新形状 —— 否则这条分支又会变成
+  「只在测试里生效的死代码」（正是 #206 自己修掉的那个毛病）。
+  新增 2 条用例：溢出行必须写 `PR #n`、且**生产调用点必须带 `isPr`**；两条都做了注入验证
+  （去掉修复后转红）。
 
 ## [2.0.120] - 2026-12-11
 

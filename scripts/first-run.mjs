@@ -71,7 +71,8 @@ const text = formatWatchText(REPO, listed, {
   // 快照就变成「今天跑是这个结果、明天跑是另一个结果」的 flaky 门禁。
   now: NOW,
   more: rest.length,
-  restNumbers: rest.map((item) => item.number),
+  // 与生产入口同形状（含 isPr），否则示例文案与真实唤醒文本会不一致
+  restNumbers: rest.map((item) => ({ number: item.number, isPr: Boolean(item.pull_request) })),
   goal: '让客户的问题当天有回应',
   access: accessNote({ repo: REPO, push: true }),
   criteria: [

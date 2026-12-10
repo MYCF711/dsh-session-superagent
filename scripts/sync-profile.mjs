@@ -43,14 +43,29 @@ const args = process.argv.slice(2)
 const REPAIR = args.includes('--repair')
 const CHECK = args.includes('--check')
 const dirFlag = args.indexOf('--dir')
-const DEFAULT_PROFILE = join(
-  process.env.DSH_HOME || join(process.env.USERPROFILE || '', '.dsh'),
-  'profiles',
-  'desktop',
-  'node_modules',
-  'dsh-session-superagent',
-)
-const DEST = dirFlag >= 0 ? args[dirFlag + 1] : DEFAULT_PROFILE
+const DSH_HOME = process.env.DSH_HOME || join(process.env.USERPROFILE || '', '.dsh')
+const DEFAULT_PROFILE = join(DSH_HOME, 'profiles', 'desktop', 'node_modules', 'dsh-session-superagent')
+
+/**
+ * 默认 profile 名只是约定（`desktop`）。本机实际可能只装了 `web` / `webgo`：
+ * 那种情况下 `--check` 会以「找不到 profile 安装目录」exit 1，而输出里**没有**「断链」二字，
+ * 于是 `scripts/verify-gates.mjs` 的第 ⑬ 项注入（往 lib/index.js 加一条断链 import）
+ * 期望的 `/断链/` 永远匹配不到 —— 检查变成僵尸，全量 preflight 在本机恒红。
+ * 现在：desktop 不存在就扫描已有 profile，任取一个真实安装；都没有才回退默认路径（照旧报「找不到」）。
+ */
+function pickProfileDir() {
+  if (dirFlag >= 0) return args[dirFlag + 1]
+  if (existsSync(DEFAULT_PROFILE)) return DEFAULT_PROFILE
+  try {
+    const profilesRoot = join(DSH_HOME, 'profiles')
+    for (const name of readdirSync(profilesRoot)) {
+      const candidate = join(profilesRoot, name, 'node_modules', 'dsh-session-superagent')
+      if (existsSync(candidate)) return candidate
+    }
+  } catch { /* 没有 profiles 目录 → 回退默认路径 */ }
+  return DEFAULT_PROFILE
+}
+const DEST = pickProfileDir()
 
 // 运行时要用的文件（不含 docs / test / scripts 这些开发件）。
 //
