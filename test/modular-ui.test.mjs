@@ -991,6 +991,86 @@ test('全局页复用 sessions catalog 选择新建目标，sessionId 只进入�
   assert.equal(reads.some((url) => url.includes('sessionId=session-a')), false, '全局读取不能被新建目标改成会话 scope')
 })
 
+test('会话搜索（#209）：输入关键词后过滤目标会话列表，不改变已选会话', async () => {
+  const { services } = navigationFixture()
+  // 造 12 个会话，触发搜索框显示（阈值 > 8）
+  const manyCatalog = { phase: 'ready', byId: {} }
+  for (let i = 1; i <= 12; i++) {
+    const id = 'session-' + i
+    manyCatalog.byId[id] = { title: '项目 ' + (i % 3 === 0 ? 'Alpha' : i % 3 === 1 ? 'Beta' : 'Gamma') + ' ' + i }
+  }
+  services.sessions.list.getSnapshot = () => manyCatalog
+  const client = loadClient({
+    services,
+    fetch: async () => jsonResponse({ watchers: [], credentials: {}, modular: null }),
+  })
+  const main = registered(client, 'main', GLOBAL_PANEL_ID)
+  const snap = { loading: false, error: null, body: { credentials: {}, watchers: [], modular: null } }
+  const queue = deskQueue(snap, null, {}, 'trigger')
+  queue[3] = { ...queue[3], repo: 'acme/new' }
+  // 初始：12 个选项 + 1 个占位 = 13 个 option
+  let nodes = walk(client.render(main, queue))
+  const searchInput = nodes.find((n) => n.type === 'input' && n.props['aria-label'] === '搜索会话')
+  assert.ok(searchInput, '会话数 > 8 时必须显示搜索框')
+  let select = nodes.find((n) => n.type === 'select' && n.props['aria-label'] === '目标会话')
+  assert.equal(select.props.children.length, 13, '初始应有 13 个 option（1 占位 + 12 会话）')
+  // 输入 "Alpha"：只匹配标题含 Alpha 的（i=3,6,9,12 → 4 个）
+  searchInput.props.onChange({ target: { value: 'Alpha' } })
+  const changed = client.stateCalls().at(-1)
+  assert.equal(changed.index, 3, '搜索词存进 form 状态槽，不新增 hook')
+  queue[3] = changed.next
+  nodes = walk(client.render(main, queue))
+  select = nodes.find((n) => n.type === 'select' && n.props['aria-label'] === '目标会话')
+  assert.equal(select.props.children.length, 5, '过滤后应有 5 个 option（1 占位 + 4 个 Alpha）')
+  // 过滤提示
+  const hint = nodes.find((n) => n.type === 'p' && String(n.props.className || '').includes('dt-hint'))
+  assert.ok(hint && String(hint.props.children[0] || '').includes('4 / 12'), '应显示过滤计数')
+  // 清空搜索：恢复全部
+  const searchInput2 = nodes.find((n) => n.type === 'input' && n.props['aria-label'] === '搜索会话')
+  searchInput2.props.onChange({ target: { value: '' } })
+  queue[3] = { ...queue[3], createSessionSearch: '' }
+  nodes = walk(client.render(main, queue))
+  select = nodes.find((n) => n.type === 'select' && n.props['aria-label'] === '目标会话')
+  assert.equal(select.props.children.length, 13, '清空搜索后恢复全部选项')
+})
+
+test('会话搜索（#209）：无匹配时显示提示，不破坏已选会话', async () => {
+  const { services } = navigationFixture()
+  const manyCatalog = { phase: 'ready', byId: {} }
+  for (let i = 1; i <= 10; i++) manyCatalog.byId['session-' + i] = { title: '项目 ' + i }
+  services.sessions.list.getSnapshot = () => manyCatalog
+  const client = loadClient({
+    services,
+    fetch: async () => jsonResponse({ watchers: [], credentials: {}, modular: null }),
+  })
+  const main = registered(client, 'main', GLOBAL_PANEL_ID)
+  const snap = { loading: false, error: null, body: { credentials: {}, watchers: [], modular: null } }
+  const queue = deskQueue(snap, null, {}, 'trigger')
+  queue[3] = { ...queue[3], repo: 'acme/new', createSessionId: 'session-5', createSessionSearch: '不存在' }
+  const nodes = walk(client.render(main, queue))
+  const select = nodes.find((n) => n.type === 'select' && n.props['aria-label'] === '目标会话')
+  assert.equal(select.props.children.length, 1, '无匹配时只剩占位 option')
+  assert.equal(select.props.value, 'session-5', '已选会话不被过滤清空')
+  const noMatch = nodes.find((n) => n.type === 'p' && String(n.props.children[0] || '').includes('没有匹配'))
+  assert.ok(noMatch, '应显示无匹配提示')
+})
+
+test('会话搜索（#209）：会话数 ≤ 8 时不显示搜索框', async () => {
+  const { services } = navigationFixture()
+  // 默认 fixture 只有 2 个会话
+  const client = loadClient({
+    services,
+    fetch: async () => jsonResponse({ watchers: [], credentials: {}, modular: null }),
+  })
+  const main = registered(client, 'main', GLOBAL_PANEL_ID)
+  const snap = { loading: false, error: null, body: { credentials: {}, watchers: [], modular: null } }
+  const queue = deskQueue(snap, null, {}, 'trigger')
+  queue[3] = { ...queue[3], repo: 'acme/new' }
+  const nodes = walk(client.render(main, queue))
+  const searchInput = nodes.find((n) => n.type === 'input' && n.props['aria-label'] === '搜索会话')
+  assert.equal(searchInput, undefined, '会话数 ≤ 8 时不应显示搜索框')
+})
+
 test('全局新建缺 sessions catalog 时显示真实错误且不伪造可建状态', async () => {
   const writes = []
   const { services } = navigationFixture()

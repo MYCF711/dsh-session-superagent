@@ -88,6 +88,7 @@ function makeForm({ isolated = false } = {}) {
     sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '', ackLabel: '',
     priorityReopened: true, priorityComments: true, priorityLabels: true,
     priorityUnassigned: false, priorityStale: false,
+    createSessionSearch: '',
   }
 }
 

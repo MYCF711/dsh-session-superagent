@@ -1331,6 +1331,9 @@ window.__ModuleLoader__.load({
       sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '',
       priorityReopened: true, priorityComments: true, priorityLabels: true,
       priorityUnassigned: false, priorityStale: false,
+      // 会话搜索（Issue 209）：纯前端过滤，不引入新 useState —— 复用 form 状态槽，
+      // 避免打乱测试桩按位置取值的 hook 队列。
+      createSessionSearch: '',
     }
     const watcherNumberText = (value) => value === undefined || value === null || value === '' ? '' : String(value)
     const numberOrUndefined = (value) => {
@@ -5217,23 +5220,52 @@ window.__ModuleLoader__.load({
           submitLabel: scope === 'global'
             ? (createSessionReady ? '添加到所选会话' : '选择目标会话')
             : (sessionId ? '添加到当前会话' : '先打开一个会话'),
-          targetControl: scope === 'global' ? (busy) => h(Field, { id: 'watcher-new-session', label: '目标会话' },
-            h(React.Fragment, null,
-              h('select', {
-                id: 'watcher-new-session', className: 'dt-select', 'aria-label': '目标会话',
-                value: createSessionId,
-                disabled: busy || !sessionCatalog || sessionCatalog.phase !== 'ready' || sessionCatalogIds.length === 0,
-                onChange: (event) => setCreateField('createSessionId', event.target.value),
-              },
-                h('option', { value: '' }, '选择目标会话'),
-                sessionCatalogIds.map((id) => {
-                  const item = sessionCatalog.byId[id]
-                  const title = item && (item.title || item.name)
-                  return h('option', { key: id, value: id }, title ? String(title) + ' · ' + id : id)
-                })),
-              sessionCatalogMessage
-                ? h('p', { className: sessionCatalog && sessionCatalog.phase === 'error' ? 'dt-error' : 'dt-hint', role: sessionCatalog && sessionCatalog.phase === 'error' ? 'alert' : undefined }, sessionCatalogMessage)
-                : h('p', { className: 'dt-hint' }, '只用于新建 watcher；不改变全局读取或批量动作范围。'))) : null,
+          targetControl: scope === 'global' ? (busy) => {
+            // 会话搜索（Issue 209）：纯前端过滤，按 title/id 匹配，实时过滤。
+            // 搜索词存在 form.createSessionSearch，不引入新 useState，避免打乱 hook 队列。
+            const sessionSearch = String(form.createSessionSearch || '').trim().toLowerCase()
+            const filteredIds = sessionSearch
+              ? sessionCatalogIds.filter((id) => {
+                const item = sessionCatalog.byId[id]
+                const title = String(item && (item.title || item.name) || '').toLowerCase()
+                return title.includes(sessionSearch) || id.toLowerCase().includes(sessionSearch)
+              })
+              : sessionCatalogIds
+            const filterActive = sessionSearch.length > 0
+            return h(Field, { id: 'watcher-new-session', label: '目标会话', hint: sessionCatalogIds.length > 8 ? '会话多时可输入关键词过滤' : undefined },
+              h(React.Fragment, null,
+                sessionCatalogIds.length > 8
+                  ? h(Input, {
+                    type: 'search',
+                    placeholder: '搜索会话（按名称或 ID）',
+                    'aria-label': '搜索会话',
+                    value: form.createSessionSearch || '',
+                    disabled: busy || !sessionCatalog || sessionCatalog.phase !== 'ready',
+                    onChange: (event) => setCreateField('createSessionSearch', event.target.value),
+                  })
+                  : null,
+                h('select', {
+                  id: 'watcher-new-session', className: 'dt-select', 'aria-label': '目标会话',
+                  value: createSessionId,
+                  disabled: busy || !sessionCatalog || sessionCatalog.phase !== 'ready' || sessionCatalogIds.length === 0,
+                  onChange: (event) => setCreateField('createSessionId', event.target.value),
+                },
+                  h('option', { value: '' }, '选择目标会话'),
+                  filteredIds.map((id) => {
+                    const item = sessionCatalog.byId[id]
+                    const title = item && (item.title || item.name)
+                    return h('option', { key: id, value: id }, title ? String(title) + ' · ' + id : id)
+                  })),
+                filterActive && filteredIds.length === 0
+                  ? h('p', { className: 'dt-hint' }, '没有匹配的会话（共 ' + sessionCatalogIds.length + ' 个）')
+                  : null,
+                filterActive && filteredIds.length > 0 && filteredIds.length < sessionCatalogIds.length
+                  ? h('p', { className: 'dt-hint' }, '显示 ' + filteredIds.length + ' / ' + sessionCatalogIds.length + ' 个会话')
+                  : null,
+                sessionCatalogMessage
+                  ? h('p', { className: sessionCatalog && sessionCatalog.phase === 'error' ? 'dt-error' : 'dt-hint', role: sessionCatalog && sessionCatalog.phase === 'error' ? 'alert' : undefined }, sessionCatalogMessage)
+                  : h('p', { className: 'dt-hint' }, '只用于新建 watcher；不改变全局读取或批量动作范围。')))
+          } : null,
           onChange: setCreateField,
           onSave: addWatcher,
           onDiscard: () => {
