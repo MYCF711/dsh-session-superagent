@@ -3,6 +3,23 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+
+## [2.0.120] - 2026-12-11
+
+### Added：会话搜索功能（#209）
+
+在「全局中枢 → 触发 → 新建主理鱼 → 目标会话」下方加入搜索框，按会话标题 / ID 实时过滤。
+
+- 会话不超过 8 个时不显示搜索框（避免加噪音）
+- 搜索词存进既有 form 状态槽而非新增 useState
+- 已选会话永远保留，标注「已选，不匹配当前搜索」
+- 修复真 bug：最初「不匹配就不显示」导致受控 select 的 value 找不到对应 option，选择被清成空
+
+### Fixed：parseRepoSpec 静默丢多余段（#210 评估附带）
+
+`mygroup/subteam/project` 解析成 `github:mygroup/subteam`，守建在另一个仓库上却看不出错。
+现在显式报错，同时保住既有契约（URL 写法仍只取前两段）。
+
 ## [2.0.119] - 2026-12-09
 
 ### Fixed：会话明明还在磁盘上，却被判「已删除」→ 守全被自动停用
