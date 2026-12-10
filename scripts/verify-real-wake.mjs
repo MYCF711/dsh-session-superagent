@@ -4,9 +4,18 @@
 //
 // 三个场景全用**同一个**宿主替身，唯一差别是 agents 服务与 sessionController 给什么。
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+const createdDirs = []
+/** 退出前收口：本脚本自己建的临时目录必须自己删（scripts/audit-tmp-dirs.mjs 会拦）。 */
+function finish(code) {
+  for (const dir of createdDirs) {
+    try { rmSync(dir, { recursive: true, force: true }) } catch {}
+  }
+  process.exit(code)
+}
 
 const REPO = 'MYCF711/dsh-session-superagent'
 const SESSION_ID = 'session-real-verify-0001'
@@ -15,16 +24,18 @@ try {
   execFileSync('gh', ['auth', 'status'], { stdio: 'pipe' })
 } catch {
   console.log('SKIP gh 未登录，无法做真实 API 验证')
-  process.exit(0)
+  finish(0)
 }
 
 // 真实磁盘：造一条「磁盘上还在」的会话，形态与真机一致
 const home = mkdtempSync(join(tmpdir(), 'zhuli-realverify-home-'))
+createdDirs.push(home)
 const group = '--verify-group--'
 mkdirSync(join(home, 'sessions', group, SESSION_ID), { recursive: true })
 writeFileSync(join(home, 'sessions', group, SESSION_ID, 'session.v4.jsonl.zstd'), 'zstd-placeholder')
 
 const stateDir = mkdtempSync(join(tmpdir(), 'zhuli-realverify-state-'))
+createdDirs.push(stateDir)
 process.env.DSH_SUPERAGENT_STATE = stateDir
 process.env.DSH_SUPERAGENT_NO_POLL = '1'
 process.env.DSH_HOME = home
@@ -124,13 +135,13 @@ console.log('  修复后投递次数 :', b.woke)
 if (b.woke > 0 && a.woke === 0) {
   console.log('  判定：唤醒真的发生了，而且只发生在修复后 —— 真机验证通过')
   globalThis.setInterval = realSetInterval
-  process.exit(0)
+  finish(0)
 } else if (b.woke > 0) {
   console.log('  判定：修复后确实投递了（修复前也投递了，需看是否走了别的路径）')
   globalThis.setInterval = realSetInterval
-  process.exit(0)
+  finish(0)
 } else {
   console.log('  判定：修复后仍然没有投递 —— 未通过')
   globalThis.setInterval = realSetInterval
-  process.exit(1)
+  finish(1)
 }
