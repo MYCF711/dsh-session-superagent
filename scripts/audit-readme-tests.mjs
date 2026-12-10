@@ -26,7 +26,14 @@ if (!actual) {
   for (const key of ['DSH_SUPERAGENT_STATE', 'DSH_SUPERAGENT_NO_POLL', 'DSH_SUPERAGENT_TRIGGER', 'DSH_GATE_LOCK_TOKEN']) {
     delete env[key]
   }
-  const out = execFileSync('node', ['--test'], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  // 必须与 `scripts/test.mjs` 同口径：**只扫本项目的 `test/*.test.mjs`**。
+  //
+  // 以前这里是裸 `node --test`，而 `node --test` 不带参数会按内置规则递归发现
+  // `**/test/**/*.{js,mjs,cjs}` —— 本仓根下有个本地残留的 `.agents/`（别的项目的 worktree），
+  // 里面嵌着 160+ 个别人的用例文件。后果：README 的「N 项单测」会随机对不上
+  // （2026-12-08 实测：本项目 1578，裸 `node --test` 跑出 1767，多出的 189 条来自 `.agents/`，
+  // 其中一条还是别人项目的压力测试，偶尔超时把门禁染红）。
+  const out = execFileSync('node', ['--test', 'test/*.test.mjs'], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
   actual = (out.match(/^ℹ tests (\d+)/m) || out.match(/# tests (\d+)/) || [])[1]
 }
 

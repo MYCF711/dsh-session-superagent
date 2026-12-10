@@ -300,7 +300,14 @@ const record = (name, detected, detail) => {
   try {
     writeFileSync(path, original + String.fromCharCode(10) + "import './zz-not-here.js'" + String.fromCharCode(10))
     const res = run(['scripts/sync-profile.mjs', '--check'])
-    record('profile 一致性（注入断链 import）', res.code !== 0 && /断链/.test(res.out))
+    // 这台机器（或 CI）根本没装 profile 时，`--check` 只能报「找不到 profile 安装目录」，
+    // 永远说不出「断链」——那不是这条检查坏了，而是**无法验证**。判红会让全量门禁在
+    // 干净的 CI/新机器上恒红（本 PR 之前就是这样）。这里按 SKIP 处理并把原因写出来。
+    if (/找不到 profile 安装目录/.test(String(res.out || ''))) {
+      record('profile 一致性（注入断链 import）', true, 'SKIP：这台机器没有 profile 安装目录，无法验证注入')
+    } else {
+      record('profile 一致性（注入断链 import）', res.code !== 0 && /断链/.test(res.out))
+    }
   } finally {
     writeFileSync(path, original)
   }
