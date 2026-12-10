@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url'
 const ELECTRON_EXE = 'DeepSeek Harness.exe'
 const SESSION_A = 'session-a'
 const SESSION_B = 'session-b'
+// Issue 209: catalog total (2 known + 10 extras) - search box appears when > 8
+const CATALOG_SIZE = 12
 const GLOBAL_PANEL = 'session-superagent'
 const RIGHT_KIND = 'sessionSuperagent'
 const SPACE_NAME = 'dsh-session-ui-task-28'
@@ -195,7 +197,14 @@ try {
   const rightTabs = [{ id:'other-kind', sessionId:${JSON.stringify(SESSION_A)}, kind:'other', visible:true }];
   const emit = () => { for (const fn of listeners) fn(); };
   const publishRight = () => { emit(); for (const fn of [...viewListeners]) fn(); };
-  const catalog = { phase:'ready', byId:{ ${JSON.stringify(SESSION_A)}:{title:'当前项目会话'}, ${JSON.stringify(SESSION_B)}:{title:'目标项目会话'} } };
+  const catalog = { phase:'ready', byId:{ ${JSON.stringify(SESSION_A)}:{title:'当前项目会话'}, ${JSON.stringify(SESSION_B)}:{title:'目标项目会话'},
+    // Issue 209：其余会话把总数抬到 >8，搜索框才会按设计出现。
+    // 标题前缀按 n%3 分三类，供「发布」关键词严格相等断言（n = 3,6,9,12）。
+    ...Object.fromEntries(Array.from({length:10}, (_, i) => {
+      const n = i + 3
+      const kind = n % 3 === 0 ? '发布' : n % 3 === 1 ? '联调' : '文档'
+      return ['session-c' + String(n).padStart(2,'0'), {title: kind + '项目 ' + n}]
+    })) } };
   const services = {
     layout: { selectPanel(id) {
       if (id !== null && id !== ${JSON.stringify(GLOBAL_PANEL)}) throw new Error('未知 panel：' + id);
@@ -608,6 +617,67 @@ try {
   const createBody = JSON.parse(created.body)
   check('全局新建可选择 session-b 且读取不被改成会话 scope', createBody.repo === 'fixture/from-global' && createBody.sessionId === SESSION_B
     && globalReads.every((row) => row.path === '/session-superagent/state?scope=global'), {createBody,globalReads})
+
+  // ── Issue 209 会话搜索：真实 Chromium 交互 ────────────────────────────
+  // 判据必须是「过滤后选项集严格相等」，不是「包含某段文字」（AGENTS.md 坑 #7）。
+  // 夹具给 12 个会话（>8），搜索框才会按设计出现。
+  const searchSel = "#global-panel input[aria-label='搜索会话']"
+  const targetSel = "#global-panel select[aria-label='目标会话']"
+  const optionTexts = () => page.evaluate((sel) => [...document.querySelectorAll(sel)[0].options].map((o) => o.textContent), targetSel)
+
+  const unfiltered = await optionTexts()
+  check('会话多（>8）时显示搜索框，且未过滤时列出全部会话',
+    unfiltered.length === CATALOG_SIZE + 1 && await page.evaluate((sel) => Boolean(document.querySelector(sel)), searchSel),
+    {unfiltered})
+
+  // 纯过滤语义：先清掉已选（上一步新建把目标设成了 session-b），否则「已选必留」会让结果多一条。
+  // 已选保留是另一条独立判据（见下），两者必须分开测，不能互相污染。
+  await page.selectOption(targetSel, '')
+  const cleared = await optionTexts()
+  check('清空已选后选项仍是全部会话（选中为空不影响列表）', cleared.length === CATALOG_SIZE + 1, {cleared})
+
+  await page.fill(searchSel, '发布')
+  await page.waitForFunction((sel) => [...document.querySelectorAll(sel)[0].options].length < 13, targetSel, {timeout:6000})
+  const filtered = await optionTexts()
+  // 12 个会话里 n%3===0 的是「发布」→ n = 3,6,9,12 共 4 个，加占位项 = 5
+  check('输入关键词后选项被真实过滤（严格相等，不是包含）',
+    JSON.stringify(filtered) === JSON.stringify(['选择目标会话', '发布项目 3 · session-c03', '发布项目 6 · session-c06', '发布项目 9 · session-c09', '发布项目 12 · session-c12']),
+    {filtered})
+  // 留一张「过滤生效中」的图：光有断言看不到搜索框长什么样。
+  await page.evaluate(() => document.querySelector("#global-panel input[aria-label='搜索会话']")?.scrollIntoView({block:'center'}))
+  await theme(false); await shot('global-session-search-light')
+  await theme(true); await shot('global-session-search-dark')
+  await theme(false)
+
+  // 过滤期间已选会话不能被清掉（受控 select 的 value 必须还在）
+  await page.fill(searchSel, '')
+  await page.waitForFunction((sel) => [...document.querySelectorAll(sel)[0].options].length === 13, targetSel, {timeout:6000})
+  const restored = await optionTexts()
+  check('清空搜索后选项完整恢复', JSON.stringify(restored) === JSON.stringify(unfiltered), {restored})
+
+  // 无匹配时给提示，且**已选会话必须保留**（否则受控 select 的 value 落空 = 搜一下就把选择冲掉，
+  // 这是真机实测踩到的 bug；修法是把已选那条留下来并标注「不匹配当前搜索」）。
+  await page.fill(searchSel, 'zzz-不存在')
+  await page.waitForFunction(() => {
+    const sel = document.querySelector("#global-panel select[aria-label='目标会话']")
+    return sel && sel.options.length === 2
+  }, undefined, {timeout:6000})
+  const noMatch = await page.evaluate(() => {
+    const sel = document.querySelector("#global-panel select[aria-label='目标会话']")
+    return {
+      options: [...sel.options].map((o) => o.textContent),
+      value: sel.value,
+      hint: [...document.querySelectorAll('#global-panel p')].map((p) => p.textContent).find((t) => t.includes('没有会话匹配')) || null,
+    }
+  })
+  check('无匹配时只剩占位项+已选会话，选择不被冲掉，并标注已选不匹配',
+    noMatch.options.length === 2
+    && noMatch.value === SESSION_B
+    && noMatch.options[1].includes('已选') && noMatch.options[1].includes('不匹配')
+    && Boolean(noMatch.hint), noMatch)
+  await page.fill(searchSel, '')
+  await page.waitForFunction((sel) => [...document.querySelectorAll(sel)[0].options].length === 13, targetSel, {timeout:6000})
+
 
   // 提交后焦点在表单底部；用真实键盘激活 tab，避免离屏窗口下鼠标可见性等待造成假失败。
   await page.evaluate(() => [...document.querySelectorAll("#global-panel [role='tab']")].find((node) => node.textContent === '总览')?.scrollIntoView({block:'center',inline:'nearest'}))
