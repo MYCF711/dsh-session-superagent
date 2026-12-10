@@ -1034,7 +1034,7 @@ test('会话搜索（#209）：输入关键词后过滤目标会话列表，不�
   assert.equal(select.props.children.length, 13, '清空搜索后恢复全部选项')
 })
 
-test('会话搜索（#209）：无匹配时显示提示，不破坏已选会话', async () => {
+test('会话搜索（#209）：无匹配时显示提示，已选会话必须保留在列表里（不能被搜索冲掉）', async () => {
   const { services } = navigationFixture()
   const manyCatalog = { phase: 'ready', byId: {} }
   for (let i = 1; i <= 10; i++) manyCatalog.byId['session-' + i] = { title: '项目 ' + i }
@@ -1049,10 +1049,16 @@ test('会话搜索（#209）：无匹配时显示提示，不破坏已选会话'
   queue[3] = { ...queue[3], repo: 'acme/new', createSessionId: 'session-5', createSessionSearch: '不存在' }
   const nodes = walk(client.render(main, queue))
   const select = nodes.find((n) => n.type === 'select' && n.props['aria-label'] === '目标会话')
-  assert.equal(select.props.children.length, 1, '无匹配时只剩占位 option')
-  assert.equal(select.props.value, 'session-5', '已选会话不被过滤清空')
-  const noMatch = nodes.find((n) => n.type === 'p' && String(n.props.children[0] || '').includes('没有匹配'))
-  assert.ok(noMatch, '应显示无匹配提示')
+  // 真机 bug：过滤后若把已选会话从 options 里删掉，受控 select 的 value 会变成空 ——
+  // 用户搜一下就把选好的会话冲掉。所以已选会话必须留一条并标注。
+  assert.equal(select.props.value, 'session-5', '已选会话的值不能被过滤清空')
+  const values = select.props.children.map((o) => o.props.value)
+  assert.ok(values.includes('session-5'), '已选会话必须保留在 option 列表里，否则受控 select 的 value 落空')
+  assert.equal(values.length, 2, '无匹配时只剩占位项 + 已选会话')
+  const keptLabel = select.props.children.find((o) => o.props.value === 'session-5').props.children[0]
+  assert.ok(keptLabel.includes('已选') && keptLabel.includes('不匹配'), '保留的那条要标注「已选但不匹配」，不能假装匹配')
+  const noMatch = nodes.find((n) => n.type === 'p' && String(n.props.children[0] || '').includes('没有会话匹配'))
+  assert.ok(noMatch, '应显示「没有会话匹配、已选仍保留」的提示')
 })
 
 test('会话搜索（#209）：会话数 ≤ 8 时不显示搜索框', async () => {

@@ -5224,13 +5224,18 @@ window.__ModuleLoader__.load({
             // 会话搜索（Issue 209）：纯前端过滤，按 title/id 匹配，实时过滤。
             // 搜索词存在 form.createSessionSearch，不引入新 useState，避免打乱 hook 队列。
             const sessionSearch = String(form.createSessionSearch || '').trim().toLowerCase()
-            const filteredIds = sessionSearch
-              ? sessionCatalogIds.filter((id) => {
-                const item = sessionCatalog.byId[id]
-                const title = String(item && (item.title || item.name) || '').toLowerCase()
-                return title.includes(sessionSearch) || id.toLowerCase().includes(sessionSearch)
-              })
-              : sessionCatalogIds
+            const matchesSearch = (id) => {
+              const item = sessionCatalog.byId[id]
+              const title = String(item && (item.title || item.name) || '').toLowerCase()
+              return title.includes(sessionSearch) || id.toLowerCase().includes(sessionSearch)
+            }
+            const matchedIds = sessionSearch ? sessionCatalogIds.filter(matchesSearch) : sessionCatalogIds
+            // 已选会话**永远保留在选项里**：否则过滤词一变，select 的 value 找不到对应 option，
+            // 受控 select 会把选择清成空 —— 用户搜一下就把选好的会话冲掉（真机实测踩到）。
+            // 只在它不匹配时单独补一条并标注，让「已选」这件事始终可见且可提交。
+            const selectedMissing = Boolean(createSessionId) && sessionCatalogIds.includes(createSessionId)
+              && !matchedIds.includes(createSessionId)
+            const filteredIds = selectedMissing ? [createSessionId, ...matchedIds] : matchedIds
             const filterActive = sessionSearch.length > 0
             return h(Field, { id: 'watcher-new-session', label: '目标会话', hint: sessionCatalogIds.length > 8 ? '会话多时可输入关键词过滤' : undefined },
               h(React.Fragment, null,
@@ -5254,12 +5259,17 @@ window.__ModuleLoader__.load({
                   filteredIds.map((id) => {
                     const item = sessionCatalog.byId[id]
                     const title = item && (item.title || item.name)
-                    return h('option', { key: id, value: id }, title ? String(title) + ' · ' + id : id)
+                    const kept = selectedMissing && id === createSessionId
+                    return h('option', { key: id, value: id },
+                      (title ? String(title) + ' · ' + id : id) + (kept ? '（已选，不匹配当前搜索）' : ''))
                   })),
-                filterActive && filteredIds.length === 0
+                filterActive && !selectedMissing && filteredIds.length === 0
                   ? h('p', { className: 'dt-hint' }, '没有匹配的会话（共 ' + sessionCatalogIds.length + ' 个）')
                   : null,
-                filterActive && filteredIds.length > 0 && filteredIds.length < sessionCatalogIds.length
+                filterActive && selectedMissing
+                  ? h('p', { className: 'dt-hint' }, '没有会话匹配当前搜索；已选会话仍保留在列表里（共 ' + sessionCatalogIds.length + ' 个）')
+                  : null,
+                filterActive && !selectedMissing && filteredIds.length > 0 && filteredIds.length < sessionCatalogIds.length
                   ? h('p', { className: 'dt-hint' }, '显示 ' + filteredIds.length + ' / ' + sessionCatalogIds.length + ' 个会话')
                   : null,
                 sessionCatalogMessage

@@ -1638,6 +1638,26 @@ test('repo 不许是 . 或 ..（能过字符类，但会拼进 URL 与磁盘路�
   assert.equal(parseRepoSpec('gitee:o/r').provider, 'gitee')
 })
 
+// Issue #210 评估时顺带发现的缺陷：裸写/前缀写法里的**多余段**以前被静默丢掉。
+// `mygroup/subteam/project`（GitLab 子组形态）会解析成 github:mygroup/subteam ——
+// 于是守建在**另一个仓库**上，面板上还看不出错，属于数据损坏级静默失败。
+// 反向风险：URL 写法本来就可能带 `/issues/3` 这类尾巴，那里必须继续只取前两段
+// （test/gitee.test.mjs:24 钉着这条既有契约），所以判据只能按「非 URL」区分。
+test('多段裸路径不许被静默截断成 owner/name；带尾巴的 URL 仍只取前两段', async () => {
+  const { parseRepoSpec } = await import('../lib/watch.js')
+  for (const bad of ['mygroup/subteam/project', 'a/b/c', 'a/b/c/d', 'gitee:a/b/c']) {
+    const res = parseRepoSpec(bad)
+    assert.equal(res.ok, false, bad + ' 多段裸路径必须报错，不能静默截断')
+    assert.match(String(res.error), /两段|owner\/name/, bad + ' 的错误要说清只支持两段')
+  }
+  // 既有契约：URL 尾巴只取前两段
+  assert.equal(parseRepoSpec('https://github.com/x/y/issues/3').repo, 'x/y')
+  assert.equal(parseRepoSpec('https://gitee.com/Ghandi/workbuddy-pro').repo, 'Ghandi/workbuddy-pro')
+  // 正例不回归
+  assert.equal(parseRepoSpec('o/r').ok, true)
+  assert.equal(parseRepoSpec('gitee:o/r').provider, 'gitee')
+})
+
 test('id=__proto__ 不能污染原型（T19：一次请求改掉 Object.prototype.enabled）', async () => {
   const { applyWatcherAction } = await import('../lib/watch.js')
   const state = { watchers: { 'a#b': { enabled: true } } }

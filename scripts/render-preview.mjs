@@ -66,12 +66,23 @@ if (!mod) throw new Error('client.js 没有注册任何模块')
 const slots = new Map()
 const tabDefinitions = []
 const navigationCalls = { selectPanel: [], openTab: [] }
+// Issue 209：会话搜索框只在「会话多」（>8）时出现。默认夹具只有 2 个会话，
+// 所以默认预览里看不到它 —— 这不代表功能没做，而是阈值的正常表现。
+// 需要出搜索框的图时用 SESSIONS_MANY=1 渲染，夹具给 12 个会话（含可搜索的中文标题）。
+const SESSIONS_MANY = process.env.SESSIONS_MANY === '1'
+const manySessions = Object.fromEntries(Array.from({ length: 12 }, (_, i) => {
+  const n = i + 1
+  const kind = n % 3 === 0 ? '发布' : n % 3 === 1 ? '联调' : '文档'
+  return ['session-' + String(n).padStart(2, '0'), { title: kind + '项目 ' + n }]
+}))
 const hostServices = {
   layout: { selectPanel: (id) => { navigationCalls.selectPanel.push(id) } },
   sidebarRight: { openTab: (...args) => { navigationCalls.openTab.push(args) } },
   sidebarRightTabs: { register: (definition) => { tabDefinitions.push(definition); return () => {} } },
   sessions: {
-    list: { getSnapshot: () => ({ phase: 'ready', byId: { s1: { title: '当前项目会话' }, s2: { title: '另一项目会话' } } }) },
+    // 默认两个会话 = 「会话不多」那一档：搜索框按设计**不出现**（Issue 209 的 >8 阈值）。
+    // 要出搜索框的图时，先设 SESSIONS_MANY=1 再渲染，见下方 manySessions。
+    list: { getSnapshot: () => ({ phase: 'ready', byId: SESSIONS_MANY ? manySessions : { s1: { title: '当前项目会话' }, s2: { title: '另一项目会话' } } }) },
     refresh: async () => {},
   },
 }
