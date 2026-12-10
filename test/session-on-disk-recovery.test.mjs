@@ -412,3 +412,52 @@ test('#80：list() 能查到也算活会话（get 查不到时的兜底一致性
   assert.equal(r.error, undefined, 'list() 里有就应该算活着')
   assert.equal(r.revived, false, 'list 兜底找到了，就不该说「按磁盘证据放行」')
 })
+
+// ── 第二层：投递点不许自己再 get() 一次 ───────────────────────────────────
+//
+// 2026-12-11 真机第二轮暴露：恢复成功后，`wake()` 与投递前的复审**各自又调了一次
+// agents.get()**。宿主 store 里那一刻还查不到 ⇒ 刚救回来的会话被再判死一次，
+// 真实表现是 `session-recovered` 事件后面紧跟 `wake-failed`，deferReason 停在 busy。
+//
+// 这两条用例钉住「同一个 agent 一路传到底」，不靠桥接变量碰运气。
+test('恢复得到的 agent 必须一路传到 wake()：投递点不许自己再 get() 一次', async () => {
+  const sessionId = 'session-pass-agent-through'
+  seedSessionOnDisk(sessionId, 'group-pass')
+  __test.resetSessionIndex()
+
+  const entry = makeEntry('o/r#pass-through', { sessionId })
+  // 宿主 store 里始终查不到（模拟「恢复后 store 还没可见」）——
+  // 若投递点自己 get() 一次，这里必然拿不到，投递就会失败。
+  const recoveredAgent = { id: sessionId, status: 'idle', followup() {} }
+  __test.setSessionResumer(() => recoveredAgent)
+  let woke = 0
+
+  await __test.pollWithItems(makeCtx('service-nosess'), entry, 60000, parsed([freshItem(31)]), null, {
+    wake: () => { woke += 1; return { ok: true } },
+    ghRun: ghStub,
+  })
+
+  assert.equal(woke, 1,
+    '恢复成功后必须投递 —— 投递点自己 get() 一次会让它再判死（真机 wake-failed 就是这么来的）')
+  assert.equal(entry.deferReason, null, '不该留下 defer 原因，实际：' + String(entry.deferReason))
+  assert.ok(!(entry.events || []).some((e) => e.kind === 'wake-failed'),
+    '不该出现 wake-failed —— 说明投递用的是恢复得到的 agent，而不是重新查')
+
+  // 反过来：给 wake() 显式传 agent 时，即使宿主 store 完全空也得能投递。
+  const direct = __test.wake(makeCtx('service-nosess'), sessionId, '测试正文', null, 'github', recoveredAgent)
+  assert.equal(direct.ok, true,
+    'wake() 必须优先用传入的 agent，而不是自己 get()，实际：' + JSON.stringify(direct))
+  assert.equal(direct.via, 'followup', '应当走 followup 入口')
+})
+
+test('wake() 不传 agent 时仍然自己查（队列 flush / 直接调用路径不回归）', () => {
+  // list() 兜底能查到 ⇒ 不传 agent 也能投递
+  const agent = { id: SESSION_ID, status: 'idle', followup() {} }
+  const ctx = {
+    tools: { register() {} }, webServer: { register: () => () => {} },
+    effect: (fn) => fn(), inject: () => {},
+    get: (n) => (n === 'agents' ? { get: () => undefined, list: () => [agent] } : null),
+  }
+  const r = __test.wake(ctx, SESSION_ID, '测试正文')
+  assert.equal(r.ok, true, 'list() 兜底应当让 wake() 找到 agent，实际：' + JSON.stringify(r))
+})

@@ -58,6 +58,29 @@
   `sessionNote`（JSON）或 `NOTE` 行（文本），文案抽成 `REVIVED_SESSION_NOTE` 一处。
   新增 4 条用例钉住（放行 / 两边都没有仍然拒绝 / 活会话不标记 revived / list 兜底一致性）。
 
+- **第二层（真机验证时抓到的，同一 bug 的另一半）：恢复成功后又被判死一次。**
+  修好第一层后跑真机验证，看到 `session-recovered` 事件后面紧跟 `wake-failed`，
+  `deferReason` 停在 `busy` —— 因为**投递点自己又 get() 了一次**：
+  `wake()` 头部与投递前的复审各自重新查 `agents.get()`，而宿主 store 里那一刻还查不到，
+  刚救回来的会话被再判死一枪。现在恢复得到的 agent **一路传到底**
+  （`pollWithItems` → `wakeMerged` → `enqueueWake` / flush → `wake(resolvedAgent)`），
+  `wake()` 优先用传入的 agent，只有没传时才自己查（队列 flush / 直接调用路径不回归）。
+
+  另新增 `scripts/verify-real-wake.mjs`：用**真实 GitHub API + 真实磁盘会话**复现
+  「会话不在内存、磁盘在」，断言 `followup` 真的被调用 —— 本 bug 以后就靠它验，
+  而不是只看 `enabled=true` / `err=无`（那正是这次被骗的地方）。
+
+- **PR 守同样不再把「会话不在内存」当终态**：`pollPrOnce` 投递前补一次恢复。
+  但**只在磁盘证据明确存在时介入** —— PR 路径原本没有存活检查，一律「查不到就拦」
+  会让没有会话日志的宿主（测试、CI、纯 API 客户端）整条 PR 守被拦下，
+  那不是本 bug 要修的行为。回归由既有 `test/pr-followup.test.mjs` 19 条锁住。
+
+```
+真机验证（真实 GitHub API + 真实磁盘会话，scripts/verify-real-wake.mjs）
+  修复前  followup 调用 0 次  defer = session-on-disk
+  修复后  followup 调用 1 次  defer = null   events = [session-recovered, baseline]
+```
+
 ### 说明
 
 本版**没有**改动唤醒文本、水位推进、ack 语义或面板渲染 —— 只改「目标会话找不找得到」与
