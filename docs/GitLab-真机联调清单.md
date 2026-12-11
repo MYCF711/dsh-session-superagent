@@ -33,6 +33,25 @@ $ NODE_OPTIONS=--use-system-ca node -e "fetch('...').then(r=>console.log(r.statu
 - **修法**：跑联调脚本时带 `NODE_OPTIONS=--use-system-ca`（Node 22+），或用 `NODE_EXTRA_CA_CERTS` 指向企业根证书。
 - **不要**为了跑通去 `NODE_TLS_REJECT_UNAUTHORIZED=0` —— 那等于把证书校验关掉。
 
+#### 插件侧同样吃这一条（自签证书尤其看这里）
+
+插件用的是**宿主进程自己的 Node**，没有单独的 CA 配置入口：`fetch` 只按 Node 的默认 CA 校验。
+所以自建实例的证书必须**被系统信任**，否则 `watch_start` 能建成功、但每一轮都是
+`lastError` 里一句 `fetch failed`（`self-signed certificate` / `UNABLE_TO_VERIFY_LEAF_SIGNATURE`），
+面板上看起来像「守着但不响」。
+
+两条可用做法（都要**重启宿主**才生效，服务端模块不会热加载）：
+
+1. 把企业根证书装进操作系统信任库（Windows「受信任的根证书颁发机构」/ Linux
+   `/usr/local/share/ca-certificates` + `update-ca-certificates`），Node 22+ 用
+   `--use-system-ca` 时才读系统库；
+2. 给宿主设置环境变量 `NODE_EXTRA_CA_CERTS=<根证书 PEM 的绝对路径>`（Windows 在「系统属性 →
+   环境变量」里加，然后完全退出 DSH 再启动）。
+
+两种都没做时，错误文本不会告诉你「证书不受信任」——`fetch` 的统一失败信息里只有 `fetch failed`。
+排查顺序：`curl -sS https://<host>/api/v4/version` 通 → 用同一份 Node 跑一次 `fetch`（本节 0.2），
+确认是证书再动配置，别去改代码。
+
 ### 0.3 令牌
 
 - 面板「设置 → 凭证 → GitLab 实例 / GitLab 令牌」填 host 与 `glpat-…` 令牌，scope 至少 `api` + `read_api`。

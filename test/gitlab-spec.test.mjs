@@ -36,6 +36,8 @@ test('parseRepoSpec：GitLab 各种写法（前缀 / 自建 host / 协议 / 网�
     ['gitlab:gitlab.example.com/group/proj', GITLAB('group/proj', 'gitlab.example.com')],
     ['gitlab:code.corp.example:8443/group/sub/proj', GITLAB('group/sub/proj', 'code.corp.example:8443')],
     ['gitlab:localhost:8080/group/proj', GITLAB('group/proj', 'localhost:8080')],
+    // 两段时优先按 group/proj：组名带点是合法命名空间，不能静默吞成实例名。
+    ['gitlab:my.group/proj', GITLAB('my.group/proj', 'gitlab.com')],
 
     // ——— gitlab:// 协议写法（自建实例）———
     ['gitlab://gitlab.corp.example/group/sub/proj', GITLAB('group/sub/proj', 'gitlab.corp.example')],
@@ -57,6 +59,9 @@ test('parseRepoSpec：GitLab 各种写法（前缀 / 自建 host / 协议 / 网�
     ['https://gitlab.com/group/proj/', GITLAB('group/proj', 'gitlab.com')],
     ['https://gitlab.com/group/proj?foo=bar#readme', GITLAB('group/proj', 'gitlab.com')],
     ['gitlab://gitlab.corp.example/group/proj/-/issues/3#note', GITLAB('group/proj', 'gitlab.corp.example')],
+    // 无协议写法同样要剥网页尾巴：不剥会把 issues/3 当成 repo 的一部分（每轮 404 的死守）。
+    ['gitlab:gitlab.example.com/group/proj/issues/3', GITLAB('group/proj', 'gitlab.example.com')],
+    ['gitlab:group/proj/merge_requests/7', GITLAB('group/proj', 'gitlab.com')],
   ]
   for (const [input, expected] of cases) {
     assert.deepEqual(parseRepoSpec(input), expected, '写法：' + input)
@@ -80,6 +85,8 @@ test('parseRepoSpec：GitLab 非法写法必须整条拒绝（不能猜成别的
     'gitlab:group/..',
     'gitlab://gitlab_example.com/group/proj', // 下划线不是合法 host
     'gitlab:gitlab_example.com/group/proj',   // 前缀显式 host 同样要校验
+    'gitlab:gitlab.example.com:99999/g/p',    // 端口越界：与 isGitlabHost 同一份范围规则
+    'gitlab:gitlab.example.com:0/g/p',        // 0 端口同样非法
     'gitlab://git lab.com/group/proj',        // host 里不许有空格
     'gitlab://-bad.example/group/proj',       // host 不能以短横线开头
     'gitlab://gitlab.example.com./group/proj',// host 不能以点结尾

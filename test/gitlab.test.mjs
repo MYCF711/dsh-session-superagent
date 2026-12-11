@@ -116,7 +116,7 @@ test('issue 归一：iid 而不是全局 id，author.username / web_url / descri
   assert.equal('pull_request' in item, false, 'issue 不能带 pull_request 标记')
 })
 
-test('MR 判定：kind / draft / work_in_progress / Draft:/WIP: 标题四种都要认', () => {
+test('MR 判定：kind / draft / work_in_progress 都要认；标题里的 Draft:/WIP: 只补 draft、不判 MR', () => {
   const byKind = normalizeGitlabItem({ iid: 1, title: 'x', state: 'opened', web_url: 'u' }, { kind: 'merge_request' })
   assert.deepEqual(byKind.pull_request, { url: 'u' })
   assert.equal(byKind.draft, false)
@@ -129,10 +129,21 @@ test('MR 判定：kind / draft / work_in_progress / Draft:/WIP: 标题四种都�
   const wip = normalizeGitlabItem({ iid: 3, title: 'x', state: 'opened', work_in_progress: true })
   assert.equal(wip.draft, true)
 
-  assert.equal(normalizeGitlabItem({ iid: 4, title: 'Draft: 半成品' }).draft, true, 'Draft: 标题')
-  assert.equal(normalizeGitlabItem({ iid: 5, title: 'WIP: 半成品' }).draft, true, 'WIP: 标题（旧写法）')
-  assert.equal(normalizeGitlabItem({ iid: 6, title: 'Draft：全角冒号' }).draft, true)
+  const byTitle = normalizeGitlabItem({ iid: 4, title: 'Draft: 半成品' }, { kind: 'merge_request' })
+  assert.equal(byTitle.draft, true, 'MR 的 Draft: 标题要标成草稿')
+  assert.equal(normalizeGitlabItem({ iid: 5, title: 'WIP: 半成品' }, { kind: 'merge_request' }).draft, true, 'MR 的 WIP: 标题（旧写法）')
+  assert.equal(normalizeGitlabItem({ iid: 6, title: 'Draft：全角冒号' }, { kind: 'merge_request' }).draft, true)
   assert.equal(normalizeGitlabItem({ iid: 7, title: '不是草稿' }).draft, undefined, '普通 issue 不带 draft')
+})
+
+// 2026-12-11 评审（P1-1）：Draft:/WIP: 是 MR 的约定，不是 issue 的字段。issue 标题这么起名
+// 极常见（「WIP: 重构登录」），按标题判 MR 会三连击：唤醒里写成 PR #n、评论去查 /merge_requests（404）、
+// 默认 skipDrafts 把它当草稿 PR 静默过滤 —— 永远不唤醒。
+test('普通 issue 标题带 WIP:/Draft: 不能被当成 MR（会被 skipDrafts 静默吞掉）', () => {
+  const issue = normalizeGitlabItem({ iid: 7, title: 'WIP: 重构登录', state: 'opened', html_url: 'u' }, { kind: 'issue' })
+  assert.equal(issue.pull_request, undefined, 'issue 不能带 pull_request')
+  assert.equal(issue.draft, undefined, 'issue 不能带 draft')
+  assert.equal(issue.number, '7')
 })
 
 test('列表归一：issue + MR 合并、按 updated_at 倒序、没有 iid 的脏数据丢掉', () => {
@@ -200,7 +211,7 @@ test('拉列表：满一页标 truncated，一半失败标 partial，全失败�
     ? { ok: false, status: 500, text: async () => 'boom' }
     : jsonResponse([{ iid: 1, title: 'issue', state: 'opened' }])))
   const mergePartial = await listGitlabItems({ project: 'g/p', fetchImpl: mergeDown })
-  assert.equal(mergePartial.partial, 'merge_requests')
+  assert.equal(mergePartial.partial, 'pulls', '与 Gitee 同口径：生产侧按 pulls 挑文案')
 
   const allDown = makeFetch(() => ({ ok: false, status: 401, text: async () => '401 Unauthorized' }))
   const failed = await listGitlabItems({ project: 'g/p', fetchImpl: allDown })

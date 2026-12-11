@@ -65,6 +65,31 @@
 → 删评论/删标签/删 issue，11 项全过）。顺带确认 GitLab 18 的 issue 网页地址已变成 `/-/work_items/N`，
 粘贴地址规则已覆盖并加了用例。
 
+**合入前评审修掉的问题**（@MYCF711 在 PR #216 上提的 6 条，均已带用例）：
+
+1. **（P0）唤醒收尾行仍写「写回 GitHub」**：`wakeOptions` 里 `provider` 键写了两次，
+   `providerKind(entry.provider)` 被旧的 `entry.provider === 'gitee' ? … : 'github'` 覆盖。
+   删掉遗留行；`test/wake-sections` 的守卫从「有 provider 这个键」改成「值是归一化后的 provider」，
+   并新增 `test/gitlab-wake-chain.test.mjs` **走生产链**（`__test.pollWithItems`）断言正文含「写回 GitLab」。
+2. **（P0）issue 与 MR 共用 `issue:N` 槽位**：GitLab 的 issue / MR 各用独立 iid 序列（`issue #5` 与
+   `MR !5` 可并存），同号时逐轮互相覆盖 ⇒ **内容没变也每轮唤醒**，且 `watch_ack` 会把另一条连带标成已处理。
+  现在 **GitLab 的 MR 行记 `pr:N`**（`issueKey(item, provider)`），并按列表做一次性对账把旧
+   `issue:N` 行**整行搬**到 `pr:N`（cursor / delivered / handled 原样），所以老守升级后不会重报一轮。
+  刻意**只对 GitLab 生效**：GitHub / Gitee 的 `obs['issue:N']` 水位一个字节不动（那两家改键会让历史水位全部对不上）。
+3. **（P1）`WIP:` / `Draft:` 标题的普通 issue 被当成 MR**：`isMerge` 不再用标题判 MR，只认端点 kind 与
+   MR 专属字段；标题只补 `draft`。此前这条 issue 会去查 `/merge_requests/:iid/notes`（404），还会被默认
+   `skipDrafts` 当草稿 PR 静默过滤 —— 永远不唤醒。
+4. **（P1）`partial` 值域不一致**：MR 列表失败时返回 `'merge_requests'`，而生产侧只认 Gitee 的 `'pulls'`，
+   文案会指错「哪一半没拿到」。统一成 `'pulls'`。
+5. **（P2）host 校验两套规则**：`parseRepoSpec` 接受 `:99999`，`isGitlabHost` 却拒绝，
+   能建守但每轮都是 `invalid GitLab host`。现在共用 `isGitlabHost`；两段写法
+   `gitlab:my.group/proj` 也改为优先按 `group/proj` 解释（组名带点是合法的），不再把组名静默吞成实例名。
+6. **（P2）无协议写法不剥网页尾巴**：`gitlab:host/group/proj/issues/3` 会把 `issues/3` 当成 repo 的一部分，
+   建出一条每轮 404 的守。现在 `gitlab:` 前缀同样过 `stripGitlabWebTail`。
+
+另外按评审建议在 `docs/GitLab-真机联调清单.md` 补了**插件侧证书**一节：宿主用自己的 Node 跑 `fetch`，
+自签实例必须先让证书被系统信任（或设 `NODE_EXTRA_CA_CERTS`），否则只会看到 `fetch failed`。
+
 **还没在真机验**：面板「保存凭证」按钮的实际落盘、`watch_ack` 工具在真实会话被唤醒后的调用、
 两台实例令牌隔离、MR 评审（第二阶段）。
 
