@@ -515,10 +515,13 @@ test('Input 真实调用面：搜索、repo/goal/数字、行内编辑与凭证�
   credsQueue[4] = 'github-secret'
   credsQueue[19] = 'D:/gh-config'
   credsQueue[20] = 'gitee-secret'
+  // issue #210：GitLab 凭证草稿由子组件自持（不进父级 hook 队列），
+  // 「设置 → 凭证」时在队列尾部追加两个槽（24 = 实例域名，25 = 令牌）。
+  credsQueue.push('gitlab.example.com', 'gitlab-secret')
   const credsNodes = nodesOf(client, credsQueue)
   const credsInputs = credsNodes.filter((node) => node.type === HOST.Input && node.props['aria-label'] !== '搜索')
-  assert.equal(credsInputs.length, 3, '除顶部搜索外，Token/Gitee/ghDir 三个字段必须全部委托')
-  for (const value of ['github-secret', 'gitee-secret']) {
+  assert.equal(credsInputs.length, 5, '除顶部搜索外，Token/Gitee/ghDir/GitLab 实例/GitLab 令牌五个字段必须全部委托')
+  for (const value of ['github-secret', 'gitee-secret', 'gitlab-secret']) {
     const password = one(credsInputs.filter((node) => node.props.value === value), '缺密码 Input ' + value)
     assert.equal(password.props.type, 'password')
     assert.equal(typeof password.props.onChange, 'function')
@@ -526,6 +529,13 @@ test('Input 真实调用面：搜索、repo/goal/数字、行内编辑与凭证�
   const ghDir = one(credsInputs.filter((node) => node.props.value === 'D:/gh-config'), '缺 ghDir Input')
   assert.equal(ghDir.props.placeholder, '绝对路径（留空 = 用宿主账号）')
   assert.equal(typeof ghDir.props.onChange, 'function')
+  // GitLab 实例是明文输入（域名不是秘密），令牌是 password；两者都要受控。
+  const gitlabHost = one(credsInputs.filter((node) => node.props.value === 'gitlab.example.com'), '缺 GitLab 实例 Input')
+  assert.equal(gitlabHost.props.type, undefined, '域名输入不能是 password（它不是秘密）')
+  assert.equal(gitlabHost.props.placeholder, 'gitlab.com 或自建实例域名')
+  assert.equal(typeof gitlabHost.props.onChange, 'function')
+  const gitlabToken = one(credsInputs.filter((node) => node.props.value === 'gitlab-secret'), '缺 GitLab 令牌 Input')
+  assert.equal(gitlabToken.props.placeholder, 'glpat-…（留空不改）')
 
   const goalQueue = deskQueue(empty, null, {}, 'settings')
   goalQueue[14] = 'goal'

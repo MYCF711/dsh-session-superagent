@@ -18,6 +18,7 @@
     "watcher": {
       "repo": "stable",
       "provider": "stable",
+      "host": "optional",
       "executionMode": "stable",
       "sessionId": "stable",
       "enabled": "stable",

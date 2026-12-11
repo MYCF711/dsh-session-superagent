@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MYCF711/dsh-session-superagent/releases"><img src="https://img.shields.io/badge/version-2.0.122-green.svg" alt="version"></a>
+  <a href="https://github.com/MYCF711/dsh-session-superagent/releases"><img src="https://img.shields.io/badge/version-2.0.123-green.svg" alt="version"></a>
   <a href="https://www.npmjs.com/package/dsh-session-superagent"><img src="https://img.shields.io/npm/v/dsh-session-superagent?color=4D6BFE" alt="npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-4D6BFE" alt="license">
 </p>
@@ -30,7 +30,7 @@
 
 ## 能做什么
 
-- **盯 GitHub / Gitee** — 一条会话可以守多个仓库，各自配置间隔、过滤和时段。
+- **盯 GitHub / Gitee / GitLab（含自建实例）** — 一条会话可以守多个仓库，各自配置间隔、过滤和时段；GitLab 这一轮支持 issue 守与 `watch_ack`（MR 评审监控下一阶段）。
 - **叫醒会话** — 只在空闲时注入，不污染正在输入的内容。
 - **带规则办事** — 唤醒消息带仓库、条目、目标和你配置的过滤条件。
 - **收口** — `watch_ack` 打「已处理」标签，同一条不会反复叫醒。
@@ -134,11 +134,12 @@ config:
   brandName: 主理鱼
   defaultAckLabel: '主理鱼:已处理'
   defaultAckLabelGitee: 主理鱼-已处理
+  defaultAckLabelGitlab: '主理鱼:已处理'
 ```
 
 - `brandName`：唤醒抬头、面板标题和关键空态；
-- 两个 ack 标签：只影响没有显式配置 `ackLabel` 的守；
-- Gitee 标签不能带半角冒号，非法值会回落到默认。
+- 三个 ack 标签：只影响没有显式配置 `ackLabel` 的守；
+- Gitee 标签不能带半角冒号、GitLab 标签不能带逗号（`add_labels` 是逗号分隔列表），非法值都会回落到默认。
 
 **页签名称**：插件页那个页签默认跟随 `brandName`（不配置就是「主理鱼」）。想单独换个名字，
 在「设置 → 来源 → 页签名称」里改，保存后当前界面立即生效。这个覆盖存在**本浏览器的 `localStorage`**
@@ -155,9 +156,37 @@ https://gitee.com/owner/name  # 直接粘地址
 
 Gitee 没有 ETag，每轮会真读一次列表；私有仓库需要在面板里填私人令牌。
 
+## GitLab（含自建实例）
+
+```text
+gitlab:group/project                        # gitlab.com
+gitlab:gitlab.example.com/group/project     # 自建实例（host 必写）
+gitlab://gitlab.example.com/group/project   # 同上，URL 写法
+https://gitlab.example.com/group/project    # 直接粘项目地址
+https://gitlab.com/group/project/-/issues/3 # 粘 issue 地址也认
+https://iris.corp.example/group/project/-/issues/8  # 域名不含 gitlab 的自建实例：带 /-/ 的链接也认
+```
+
+- **host 的识别规则**：`gitlab:` 后面第一段**含 `.` 或 `:端口`** 才当成实例 host（`gitlab:a/b/c` 是
+  gitlab.com 上的嵌套组 `a/b/c`）。内网域名不含点时（如 `gitlab`）请用 `gitlab://gitlab/group/project`，
+  否则会被读成 gitlab.com 上的组名。
+- **粘地址的三种情况**（从浏览器直接复制也能用）：
+  ① 域名以 `gitlab` 开头（`gitlab.example.com`）—— 项目地址、issue 地址都认；
+  ② 域名不含 `gitlab` 的自建实例（内网很常见，如 `code.corp.example`）—— 带 `/-/` 的链接
+  （issue / MR / tree / blob）必认，因为 `/-/` 是 GitLab 独有路径段；裸项目地址要先把这台实例的
+  凭证配好，配过之后直接粘项目地址也认；③ 两者都不满足 —— 拒并提示写法，绝不猜成别的仓库。
+- **host 是仓库的一部分**：两台实例上的 `group/project` 可以同名，所以 watcher id 里带 host
+  （`gitlab:<host>/group/project#<sessionId>`），凭证也按 host 分开存，换实例不会把上一个实例的令牌冲掉。
+- **凭证**：面板「设置 → 凭证 → GitLab 实例 / GitLab 令牌」，令牌用 `PRIVATE-TOKEN` 走 REST v4；
+  只填域名（自建实例可带端口），不要带 `https://`。留空令牌 = 删掉这台实例的凭证。
+- **标签**：`watch_ack` 首次会在项目里建 `主理鱼:已处理`（GitLab 允许半角冒号；标签名不能带逗号）。
+- **这一轮的范围**：issue 守（列表 / 评论 / 标签 / 改标签回写）与 `watch_ack`。
+  Merge Request 评审监控**还没做** —— `watch_pr_start` 遇到 GitLab 写法会当场拒绝并说明，
+  不会静默建一条每轮 404 的死守。
+
 ## 安全与限制
 
-- **凭证不出插件**：通过已登录的 `gh` / Gitee token 调用，返回统一脱敏。
+- **凭证不出插件**：通过已登录的 `gh` / Gitee token / 按 host 存的 GitLab 令牌调用，返回统一脱敏；`/state` 只回「配没配」，不回令牌。
 - **写操作要确认**：`POST/PATCH/PUT/DELETE` 必须显式传 `confirm: true`。
   例外是 `watch_ack` —— 它本身**就是**人的显式确认动作（「这条我看过了」），带 `comment: true` 时才会额外写评论；
   不给 `comment` 时只打标签，也不再额外要一次 `confirm`。
@@ -182,7 +211,7 @@ Gitee 没有 ETag，每轮会真读一次列表；私有仓库需要在面板里
 
 ## 验证
 
-当前共 1613 项单测；以下为 2.0.0 大版本以来的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与工具注册通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
+当前共 1670 项单测；以下为 2.0.0 大版本以来的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与工具注册通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
 
 ### 贡献归属门禁
 

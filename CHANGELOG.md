@@ -3,6 +3,78 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.123] - 2026-12-11
+
+### Added：GitLab（含自建实例）成为第三个数据源（issue #210，第一阶段）
+
+**背景**：团队仓库在自建 GitLab 上。以前 `parseRepoSpec` 只认 `github.com` / `gitee.com`，
+粘一个 GitLab 地址回来就是「只支持 github.com 与 gitee.com 的地址」——
+团队仓库只能靠人肉盯，或者退回邮件通知。
+
+**这一版支持**（只读 issue 守 + `watch_ack`）：
+
+- 写法：`gitlab:group/proj`（= gitlab.com）、`gitlab:gitlab.example.com/group/proj`、
+  `gitlab://host/group/proj`、粘贴项目 URL（`https://gitlab.example.com/group/proj/-/issues/3`），
+  以及第一段主机名形如 `gitlab.*` 的自建实例地址。嵌套组（`group/sub/proj`，2~10 段）都认。
+- 数据源：REST v4（`/projects/:id/issues`、`/merge_requests`、`labels`、`notes`），
+  `PRIVATE-TOKEN` 鉴权，项目 full path 整体编码。system note（改标签/指派/关闭）全路径过滤，
+  不会把「谁改了标签」当成一条新评论叫醒会话。
+- 凭证：`secrets.json` 里按 host 分开存（`gitlabHosts: { "<host>": { "token": "glpat-…" } }`），
+  面板「凭证」多一组「GitLab 实例 + 令牌」，空令牌 = 删掉这台实例的凭证；
+  摘要只回 `{ "<host>": "configured" }`，令牌永不出现在 `/state`、工具结果或唤醒文本里。
+- 已处理标签：`主理鱼:已处理`（GitLab 允许半角冒号，不像 Gitee）；标签由 `watch_ack`
+  按需创建（先查再建，409/already-exists 视为已存在），配置项 `defaultAckLabelGitlab` 可改品牌化的默认值。
+- watcher id 带 host（`gitlab:<host>/<group>/<proj>#<sessionId>`）：**两台实例上的同名项目不会互相覆盖**；
+  GitHub（`<repo>#<sid>`）与 Gitee（`gitee:<repo>#<sid>`）的 id 形状**一个字节都没变**，升级后已有守不受影响。
+
+**明确不支持**（第二阶段）：GitLab 的 Merge Request 评审监控。
+`watch_pr_start` / `watch_pr_status` / `watch_pr_stop` 与面板的 PR 模式遇到 GitLab 写法会**当场拒绝**并说明，
+不会静默按 GitHub 建一条每轮 404 的死守。
+
+**粘贴地址**：`https://<host>/<group>/<proj>` 分三种情况判定 —— 域名首标签是 `gitlab`、
+路径带 GitLab 独有尾巴 `/-/`（粘贴 issue / MR / tree 链接必带）、或该 host 已在面板里配过凭证，
+三者任一即认；都没有则拒绝并给出 `gitlab:host/group/proj` 写法，绝不把普通网页猜成仓库。
+这条是真机联调发现的：内网实例的域名常常不含 `gitlab`（`iris.hikvision.com.cn` 就是），
+从浏览器复制的链接原本会被整条拒掉。
+
+**实现要点**：`provider === 'gitee' ? … : …` 的二元分支收敛成命名能力判断
+（`isGitee(entry)` / `isGitlab(entry)` / `isGithub(entry)` / `isRestProvider(entry)` / `restTokenFor(entry)` /
+`gitlabHostOf(entry)` / `repoRefOf(entry)` / `watcherIdFor(...)`），主路径 60 多处分支逐个过了一遍。
+未知 provider（老状态文件里的手写值、测试注入的 `fake`）**原样保留**，不再被改写成 GitHub ——
+否则线程键 / Ticket id 全部对不上，表现为「守建了但永远不唤醒」。
+
+**验证边界**：离线用例覆盖 REST 归一、错误分类、标签与评论回写、watcher id / 凭证 / 面板契约。
+真机联调已做（自建实例 `iris.hikvision.com.cn`，GitLab 18.11）：
+只读 —— `/user`、`/projects/:id`、issues+MR 列表（字段逐条核对）、notes 过滤 system、标签分页、
+401 / 404 / 坏 host 的错误分类与脱敏；
+写 —— `watch_ack` 的 ensure-label → add_labels → 评论 → 回读 → 二次幂等，跑完删评论/摘标签/删标签并核对复原。
+步骤与踩坑记在 `docs/GitLab-真机联调清单.md`。
+
+**真机发现并已修的两个问题**（离线用例都测不出来）：
+
+1. 标签颜色少了 `#`：`ensureGitlabLabel` 默认写 `ededed`（Gitee 的形状），GitLab 回 400
+   `must be a valid color code` —— 等于**每一次 `watch_ack` 都卡在第一步**。现在默认 `#ededed`，
+   不带 `#` 的 6 位 hex 自动补，非法值回落。
+2. 内网域名的粘贴地址被整条拒：`https://iris.hikvision.com.cn/group/proj` 的 host 不含 `gitlab`，
+   早期「只看域名首标签」的规则直接报错。现在按三条证据认（`gitlab.*` 首标签 / 路径带 `/-/` /
+   该 host 配过凭证），都没有才拒。
+
+**交叉验证**：又装了官方 `glab` 1.138.0 当第二客户端，用 `glab api` 的原始 JSON 对拍我们的归一化结果
+（MR 列表逐字段、单条详情、评论过滤、标签、`number`=iid 语义），8 项一致；
+并在 `yingyiyang/dsh-iscan` 上跑了一遍 **issue 守闭环**（glab 建 issue → 列表读到 → ack 打标签/评论 → 回读
+→ 删评论/删标签/删 issue，11 项全过）。顺带确认 GitLab 18 的 issue 网页地址已变成 `/-/work_items/N`，
+粘贴地址规则已覆盖并加了用例。
+
+**还没在真机验**：面板「保存凭证」按钮的实际落盘、`watch_ack` 工具在真实会话被唤醒后的调用、
+两台实例令牌隔离、MR 评审（第二阶段）。
+
+**涉及文件**：`lib/gitlab.js`（新增，REST v4 适配层）、`lib/rooms/data-provider.js`
+（`createGitlabProvider`，复用 `defineProvider` 的 pins 与 acknowledge 阶段）、
+`lib/watch.js`（`parseRepoSpec` / `defaultAckLabelFor` / `statusView` / 抬头文案）、
+`lib/index.js`（轮询、凭证、ack、doctor、工具 schema 与回执、面板路由）、
+`lib/repo-scan.js`（GitHub 扫描不再把 GitLab 守误当 GitHub 仓库）、`client.js`（凭证面板与 provider 显示）、
+`scripts/sync-profile.mjs`、`package.json`（`./gitlab` 导出与 `files`）。
+
 ## [2.0.122] - 2026-12-11
 
 > 修一个**让主理鱼完全失效**的真 bug：守全部 `enabled=true`、`err=无`、在实时轮询，
@@ -3893,7 +3965,7 @@ renameSync(tmp, stateFile())
 
 没有中间档，用户只能二选一。现在加 `filters.trustedBots`：名单内的机器人不受 `skipBots` 影响。
 
-**向后兼容**：默认空数�� = 与旧行为完全一致（一刀切）。支持 `@` 前缀、大小写不敏感。
+**向后兼容**：默认空数组 = 与旧行为完全一致（一刀切）。支持 `@` 前缀、大小写不敏感。
 
 白名单只解「机器人」这一条，**不能绕过其它过滤** —— 草稿、已关闭、排除标签照旧拦。
 
