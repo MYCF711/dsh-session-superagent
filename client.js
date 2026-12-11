@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.121'
+    const CLIENT_VERSION = '2.0.123'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -1341,15 +1341,43 @@ window.__ModuleLoader__.load({
       const parsed = Number(value)
       return Number.isFinite(parsed) ? parsed : undefined
     }
+    // 三种数据源：/state 里只有 gitee/gitlab 会写 `provider`，缺省即 GitHub。
+    // 归一化放在一处，行内编辑、回执标签、Hub 来源标签都从这里取，避免三份判断各自漂移。
+    const WATCHER_PROVIDERS = new Set(['github', 'gitee', 'gitlab'])
+    const watcherProviderOf = (watcher) => {
+      const provider = watcher && typeof watcher.provider === 'string' ? watcher.provider.toLowerCase() : ''
+      return WATCHER_PROVIDERS.has(provider) ? provider : 'github'
+    }
+    // 提交编辑时必须把 `/state` 规范化掉的 repo 规格补回去：
+    // GitLab 是 `gitlab:<host>/<repo>`（自建实例的 host 只存在这一处），Gitee 是 `gitee:<repo>`，GitHub 保持裸写。
+    // 丢了前缀，服务端 parseRepoSpec 会按 GitHub 算 id —— 匹配不到已有守 ⇒ 静默新建一条孪生守
+    //（Gitee 0.10.12 真机就踩过：改间隔保存后原守分毫不动，还多出一条每轮 404 的孪生）。
+    const watcherSpecOf = (watcher) => {
+      const provider = watcherProviderOf(watcher)
+      const repo = String((watcher && watcher.repo) || '')
+      if (provider === 'gitlab') {
+        const host = String((watcher && watcher.host) || 'gitlab.com').trim()
+          .replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+        return 'gitlab:' + host + '/' + repo
+      }
+      if (provider === 'gitee') return 'gitee:' + repo
+      return repo
+    }
+    // Hub 右栏「信息源」标签：三种数据源各两字母。GitLab 是 GL，不能回落到 GH ——
+    // 自建实例的守混在 GitHub 里，用户会以为 gh CLI 又坏了。
+    const HUB_SOURCE_TAG = { github: 'GH', gitee: 'GT', gitlab: 'GL' }
     // ack 默认值来自 /state.defaultAckLabels（issue #11）；老服务端没有这个字段时仍回落旧字面量。
-    const ACK_LABEL_FALLBACK = { github: '主理鱼:已处理', gitee: '主理鱼-已处理' }
+    // GitLab 标签名允许冒号，和 GitHub 一样用「主理鱼:已处理」；Gitee 不允许冒号才用短横线。
+    const ACK_LABEL_FALLBACK = { github: '主理鱼:已处理', gitee: '主理鱼-已处理', gitlab: '主理鱼:已处理' }
     const ackLabelFallback = (watcher, defaults) => {
-      const provider = watcher && watcher.provider === 'gitee' ? 'gitee' : 'github'
+      const provider = watcherProviderOf(watcher)
       const fromState = defaults && typeof defaults[provider] === 'string' ? defaults[provider].trim() : ''
       return fromState || ACK_LABEL_FALLBACK[provider]
     }
     const watcherValuesFrom = (watcher, ackDefaults) => ({
-      repo: watcher.repo || '',
+      // 回填的 repo 是**可提交的规格串**（gitlab:host/group/proj）：编辑保存与「放弃」都拿它当基线，
+      // 这样面板显示的仓库和发回服务端的定位键始终是同一份事实。
+      repo: watcherSpecOf(watcher),
       // 服务端用 kind: 'pr' 表示 PR 响应监控（老 watcher 没有这个字段 → issue）。
       watchKind: watcher.kind === 'pr' ? 'pr' : 'issue',
       audit: watcher.audit === true,
@@ -1384,7 +1412,8 @@ window.__ModuleLoader__.load({
 
     // label/hint/note/control 的顺序只在这里声明一次；两个调用点只负责提供值与回调。
     const WATCHER_FIELD_SCHEMA = [
-      { key: 'repo', label: '仓库', kind: 'text', modes: ['create'], required: true, placeholder: 'owner/name，或 gitee:owner/name' },
+      // placeholder 沿用旧写法（更新用例按字面量钉着它）；GitLab 的写法放进可见 hint，避免只会写 GitHub 形式。
+      { key: 'repo', label: '仓库', kind: 'text', modes: ['create'], required: true, placeholder: 'owner/name，或 gitee:owner/name', hint: 'GitHub 写 owner/name；Gitee 写 gitee:owner/name；GitLab 写 gitlab:group/proj（自建实例用 gitlab:host/group/proj）' },
       // PR 响应监控（Task 6）：类型本身跟仓库走，所以不 advanced；后三项只在 PR 类型下出现。
       { key: 'watchKind', label: '监控类型', kind: 'segmented', options: [
         // 两条路的语义完全不同：左边是「别人提给我们、我们来处理」，右边是「我们提给别人、等别人回」。
@@ -1401,7 +1430,7 @@ window.__ModuleLoader__.load({
       { key: 'intervalSec', label: '间隔（秒）', kind: 'number', min: 30, max: 3600, required: true, hint: '多长时间检查一次这个仓库，最小 30 秒' },
       { key: 'labels', label: '只处理这些标签', kind: 'text', placeholder: '逗号分隔，留空 = 全部' },
       { key: 'ignoreLabels', label: '排除这些标签', kind: 'text', placeholder: '逗号分隔，留空 = 不排除', hint: '命中任意一个就跳过，优先级高于上面的白名单' },
-      { key: 'allowAuthors', label: '只理这些人提的', kind: 'text', placeholder: AUTHOR_LIST_PLACEHOLDER, hint: '不在名单里的人提的 issue/PR 不会叫醒你（Gitee 也可以填）' },
+      { key: 'allowAuthors', label: '只理这些人提的', kind: 'text', placeholder: AUTHOR_LIST_PLACEHOLDER, hint: '不在名单里的人提的 issue/PR 不会叫醒你（Gitee / GitLab 也可以填）' },
       { key: 'activeHours', label: '活跃时段', kind: 'hours', hint: '可添加多段；只在任一时段内唤醒，窗口外只攒条目，不打扰' },
       { key: 'goal', label: '目标/规则', kind: 'text', placeholder: '可选，会附在唤醒消息里' },
       { key: 'ackLabel', label: '已处理标签', kind: 'text', placeholder: '主理鱼:已处理', hint: 'watch_ack 会把同名标签打到 issue/PR 上；改名字等于换一套已处理标记' },
@@ -3795,6 +3824,60 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    /**
+     * GitLab 凭证草稿：实例域名 + 令牌（自建实例的关键就是这两项一起存）。
+     *
+     * 为什么单独一个组件：面板的 useState 是**位置化测试契约**（测试桩与预览按数组下标传值）。
+     * 在 SuperagentPage 末尾追加两个 useState，会让它之后渲染的每个子组件（凭证分区的
+     * ConfirmButton、模块化面板…）整体右移两位 —— 既有用例按位置拼的队列当场错位。
+     * 把草稿放进只在「设置 → 凭证」渲染的独立组件：位置固定在父组件 24 个槽之后，
+     * 不动任何既有下标；预览与测试桩只在凭证分区追加两个空占位。
+     */
+    function GitlabCredentialFields({ field, parentDirty, save }) {
+      const [host, setHost] = useState('')
+      const [token, setToken] = useState('')
+      // 保存期间仍可继续输入：成功回执只清「它提交的那份草稿」，不能盖掉 pending 之后的新输入。
+      const draftVersion = useRef(0)
+      const hostText = String(host || '').trim()
+      const tokenText = String(token || '').trim()
+      // 服务端约定 host + token 成对 upsert；只填一半不提交（空 token 在服务端意味着删除该实例）。
+      const pairFilled = Boolean(hostText && tokenText)
+      const incomplete = Boolean(hostText) !== Boolean(tokenText)
+      // 与父级字段合成「保存凭证」可点条件：GitHub/Gitee/gh 目录任一有草稿，或 GitLab 成对填了。
+      const credentialsDirty = Boolean(parentDirty || pairFilled)
+      const submit = async () => {
+        if (!credentialsDirty) return false
+        const version = draftVersion.current
+        const saved = await save({ gitlabHost: hostText, gitlabToken: tokenText })
+        if (saved !== false && draftVersion.current === version) {
+          setHost('')
+          setToken('')
+        }
+        return saved
+      }
+      return h(React.Fragment, null,
+        field('GitLab 实例', h(Input, {
+          value: host,
+          placeholder: 'gitlab.com 或自建实例域名',
+          'aria-label': 'GitLab 实例域名',
+          onChange: (e) => { draftVersion.current += 1; setHost(e.target.value) },
+        }), '只填域名，不带 https://；自建实例可带端口'),
+        field('GitLab 令牌', h(Input, {
+          type: 'password',
+          value: token,
+          placeholder: 'glpat-…（留空不改）',
+          'aria-label': 'GitLab 令牌',
+          onChange: (e) => { draftVersion.current += 1; setToken(e.target.value) },
+        }), '实例域名和令牌要一起填'),
+        incomplete ? h('p', { className: 'dt-hint', role: 'status' }, '只填了一半：域名和令牌都填才会提交') : null,
+        h('div', { className: 'dt-actions' }, h(Btn, {
+          variant: 'primary',
+          onClick: submit,
+          disabled: !credentialsDirty,
+          'aria-label': '保存凭证',
+        }, '保存凭证')))
+    }
+
     function SuperagentPage(props = {}) {
       // 同一个领域页面服务两个宿主容器；scope 只决定数据范围，不复制 watcher/Ticket/草稿动作。
       const scope = props.scope === 'global' ? 'global' : 'session'
@@ -3803,7 +3886,9 @@ window.__ModuleLoader__.load({
       /** 暂停原因码 → 人话（服务端 deferReason 是唯一来源）。 */
       const DEFER_LABELS = {
         'active-hours': '不在活跃时段',
-        ratelimit: '被 GitHub 限流',
+        // 用例按「被 GitHub 限流」这个子串断言（判定页原因码），所以保留它；
+        // 但 Gitee/GitLab 撞限流时原因码相同，句尾补一句别让用户以为在说 GitHub。
+        ratelimit: '被 GitHub 限流（Gitee / GitLab 同理）',
         quota: '额度紧张',
         unchanged: '没有变化',
         observe: '仅观察',
@@ -3909,7 +3994,7 @@ window.__ModuleLoader__.load({
         ['没有动作', '叫醒后会话没有调用 watch_ack（既没改也没回），连续 2 次就会在「需要关注」里提示'],
         ['临时副本', '隔离执行开的一次性 git worktree：只在这里改，用完回收，不碰主工作区'],
         ['盯办', '把「某个仓库」和「某个会话」绑在一起：仓库有动静就叫醒会话'],
-        ['轮询', '每隔一段时间问一次 GitHub「有没有新变化」（问不到会退避重试，不用管）'],
+        ['轮询', '每隔一段时间问一次仓库平台「有没有新变化」（问不到会退避重试，不用管）'],
         ['限流', '单位时间内唤醒次数撞到上限：会话每小时 12 次、单条守每小时 6 次。撞上不会丢消息，条目会攒到下一轮'],
         // Hub 三条（2.0.60）：面板里原来一个字都没提 Hub，用户看到「Hub · 分派」框
         // 完全不知道怎么用 —— 预设随插件装好了，但没人告诉他去哪儿开。
@@ -4152,6 +4237,15 @@ window.__ModuleLoader__.load({
       }
       const sessionGoal = body.sessionGoal || null
       const credentials = body.credentials || { token: 'none', sshKeyPath: 'none' }
+      // GitLab 凭证（含自建实例，可多个）：/state 只回「哪些 host 配过」的状态对象，令牌永不出服务端。
+      // 老服务端没有这个字段 → {}，面板显示「未配置」而不是整块消失。
+      const gitlabHosts = body.gitlabHosts && typeof body.gitlabHosts === 'object' && !Array.isArray(body.gitlabHosts)
+        ? body.gitlabHosts
+        : {}
+      const gitlabHostList = Object.keys(gitlabHosts).filter((host) => host)
+      const gitlabSummaryText = gitlabHostList.length === 0
+        ? '未配置（公开项目也能读，私有项目需要实例域名 + 令牌）'
+        : '已配置：' + gitlabHostList.join('、')
       // 未路由收件箱（2.0.12 的服务端能力）：事件有动静但没有命中任何规则。
       // 面板以前完全没有入口 —— 只有 API 能看见，等于「静默」在界面上。
       const unrouted = body.unrouted && typeof body.unrouted === 'object'
@@ -4209,12 +4303,12 @@ window.__ModuleLoader__.load({
           // 只发 touched 字段；repo/sessionId 只是现有 /watch 的定位键，不是全量快照。
           body: JSON.stringify((() => {
             const full = {
-              // /state 里的 repo 是**规范化后**的 `owner/name`（provider 单独一个字段）——
-              // 提交前必须把 `gitee:` 前缀补回去。否则服务端 parseRepoSpec 会把它判成 GitHub：
-              // id 从 `gitee:owner/name#s` 变成 `owner/name#s`，匹配不到已有守 ⇒ **静默新建一条
+              // /state 里的 repo 是**规范化后**的 `owner/name` 或 `group/sub/proj`（provider/host 单独字段）——
+              // 提交前必须把规格串补回去。否则服务端 parseRepoSpec 会把它判成 GitHub：
+              // id 从 `gitlab:host/repo#s` 变成 `repo#s`，匹配不到已有守 ⇒ **静默新建一条
               // github 孪生守**（每轮 gh 404），而原来那条的间隔/过滤分毫不动
-              //（0.10.12 真机踩到：Gitee 仓库改 600 秒保存后仍是 180 秒，面板里还多出一条 404 的孪生）。
-              repo: (watcher.provider === 'gitee' ? 'gitee:' : '') + String(watcher.repo || ''),
+              //（0.10.12 Gitee 真机踩过一次；GitLab 的自建 host 丢了更没人能认出来）。
+              repo: watcherSpecOf(watcher),
               sessionId: watcher.sessionId,
               // 类型决定服务端 id 前缀（`pr:`）。编辑时 `watchKind` 控件不渲染（modes: ['create']），
               // 所以这里的值只用来让服务端认对 id，不是「用户改类型」的入口。
@@ -4365,9 +4459,16 @@ window.__ModuleLoader__.load({
       }, null, { rethrow: true })
 
       const credentialsDirty = Boolean(token.trim() || giteeToken.trim() || ghDir.trim())
-      const saveCredentials = () => {
+      // GitLab 的实例域名/令牌草稿由 GitlabCredentialFields 自持（位置化 hook 契约见其注释），
+      // 这里只接收它提交的那一对值。
+      const saveCredentials = (extra = {}) => {
+        const gitlabHost = String(extra.gitlabHost || '').trim()
+        const gitlabToken = String(extra.gitlabToken || '').trim()
+        // 服务端约定 host + token 成对 upsert（空 token = 删除该实例）：
+        // 两个都非空才算一次 GitLab 改动，绝不能把「留空不改」变成空串删除。
+        const withGitlab = Boolean(gitlabHost && gitlabToken)
         // 空草稿没有可保存的改动；即使绕过 disabled 直接调用，也不能发 {} 后假报成功。
-        if (!credentialsDirty) return Promise.resolve(false)
+        if (!credentialsDirty && !withGitlab) return Promise.resolve(false)
         const draftVersion = credentialsDraftVersionRef.current
         let saveSeq = 0
         return run(async () => {
@@ -4380,6 +4481,10 @@ window.__ModuleLoader__.load({
           // 已绑定的 gh 账号目录被静默解绑（评论改回宿主账号）。
           // 现在只有**填了东西**才发；要解绑请用旁边的「清除」按钮（它显式发空串）。
           if (ghDir.trim()) payload.ghConfigDir = ghDir.trim()
+          if (withGitlab) {
+            payload.gitlabHost = gitlabHost
+            payload.gitlabToken = gitlabToken
+          }
           await call('/credentials', { method: 'POST', body: JSON.stringify(payload) })
         }, '凭证已保存', {
           requireReload: true,
@@ -4840,7 +4945,7 @@ window.__ModuleLoader__.load({
         h('span', null, '未路由 ', h('b', null, String(unrouted.count))))
       const hubSourceList = h('ul', { className: 'dt-hub3-list' },
         hubSources.map((row) => h('li', { key: row.provider, className: 'dt-hub3-row' },
-          h('span', { className: 'dt-hub3-tag' }, row.provider === 'gitee' ? 'GT' : 'GH'),
+          h('span', { className: 'dt-hub3-tag' }, HUB_SOURCE_TAG[watcherProviderOf(row)] || 'GH'),
           h('span', { className: 'dt-hub3-name', title: [...row.repos.keys()].join(', ') },
             [...row.repos.keys()].join(' · ')))))
       // 三栏只在**有东西要看**时出现（2.0.60，取经 DeepSeek 官方 superagent 原型）。
@@ -5002,7 +5107,7 @@ window.__ModuleLoader__.load({
           // 于是**连追溯按钮都不生成**。而「这条为什么没叫醒我」正是这个产品的核心诉求。
           const asNumber = /^#?[A-Za-z0-9_-]+$/.test(needle) ? needle.replace(/^#/, '') : ''
           const onlyRepo = watchers.length === 1 ? watchers[0].repo : ''
-          return h(Section, { key: 'trace', title: '追溯一条', hint: '在右上角搜索框输入编号（GitHub 如 42，Gitee 如 IKSQJH），就能查它经历了什么：被过滤、已唤醒，还是根本没轮到' },
+          return h(Section, { key: 'trace', title: '追溯一条', hint: '在右上角搜索框输入编号（GitHub / GitLab 如 42，Gitee 如 IKSQJH），就能查它经历了什么：被过滤、已唤醒，还是根本没轮到' },
             asNumber
               ? h('div', { className: 'dt-row-meta' },
                 h('button', {
@@ -5351,7 +5456,9 @@ window.__ModuleLoader__.load({
         h(Section, { key: 'creds', title: '凭证' },
           h(KeyValues, { rows: [['GitHub token', credentials.token === 'none' ? '未配置（回退到已登录的 gh CLI）' : '已配置'], ['SSH 私钥', credentials.sshKeyPath === 'none' ? '未配置（当前版本不使用）' : '已配置'],
             ['gh 账号', credentials.ghConfigDir === 'configured' ? '已绑定独立配置目录（评论挂智能体账号）' : '宿主当前登录的账号'],
-            ['Gitee 令牌', credentials.giteeToken === 'configured' ? '已配置' : '未配置（公开仓库也能读，私有仓库需要）']] }),
+            ['Gitee 令牌', credentials.giteeToken === 'configured' ? '已配置' : '未配置（公开仓库也能读，私有仓库需要）'],
+            // 只回显 host 名（脱敏摘要）；令牌本身从不渲染，也不存在浏览器里。
+            ['GitLab 凭证', gitlabSummaryText]] }),
           field('Token', h(Input, { type: 'password', value: token, placeholder: 'ghp_… / github_pat_…（留空不改）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setToken(e.target.value) } })),
           field('Gitee 令牌', h(Input, { type: 'password', value: giteeToken, placeholder: '私人令牌（留空不改）；只盯 GitHub 可以不管' , onChange: (e) => { credentialsDraftVersionRef.current += 1; setGiteeToken(e.target.value) } })),
           field('gh 账号目录', h(Input, { value: ghDir, placeholder: '绝对路径（留空 = 用宿主账号）', onChange: (e) => { credentialsDraftVersionRef.current += 1; setGhDir(e.target.value) } })),
@@ -5359,7 +5466,8 @@ window.__ModuleLoader__.load({
           credentials.ghConfigDir === 'configured'
             ? h('div', { className: 'dt-actions' }, h(Btn, { variant: 'ghost', size: 'sm', onClick: clearGhDir }, '解绑 gh 账号目录'))
             : null,
-          h('div', { className: 'dt-actions' }, h(Btn, { variant: 'primary', onClick: saveCredentials, disabled: !credentialsDirty }, '保存凭证')),
+          // GitLab 草稿与「保存凭证」按钮交给子组件：父级 hook 队列保持 24 个不变（见组件注释）。
+          h(GitlabCredentialFields, { field, parentDirty: credentialsDirty, save: saveCredentials }),
           h(Hint, null, '不填也能用：插件直接复用已登录的 gh CLI。填了 gh 账号目录，插件就用那个目录里的账号发言（git push 仍用会话自己的身份，唤醒消息里会提醒会话）。')),
         h(GateSettings, { key: 'gate', repo: gateRepo, notify }),
         h(Section, { key: 'update', title: '版本与更新' },

@@ -3,6 +3,187 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.123] - 2026-12-11
+
+### Added：GitLab（含自建实例）成为第三个数据源（issue #210，第一阶段）
+
+**背景**：团队仓库在自建 GitLab 上。以前 `parseRepoSpec` 只认 `github.com` / `gitee.com`，
+粘一个 GitLab 地址回来就是「只支持 github.com 与 gitee.com 的地址」——
+团队仓库只能靠人肉盯，或者退回邮件通知。
+
+**这一版支持**（只读 issue 守 + `watch_ack`）：
+
+- 写法：`gitlab:group/proj`（= gitlab.com）、`gitlab:gitlab.example.com/group/proj`、
+  `gitlab://host/group/proj`、粘贴项目 URL（`https://gitlab.example.com/group/proj/-/issues/3`），
+  以及第一段主机名形如 `gitlab.*` 的自建实例地址。嵌套组（`group/sub/proj`，2~10 段）都认。
+- 数据源：REST v4（`/projects/:id/issues`、`/merge_requests`、`labels`、`notes`），
+  `PRIVATE-TOKEN` 鉴权，项目 full path 整体编码。system note（改标签/指派/关闭）全路径过滤，
+  不会把「谁改了标签」当成一条新评论叫醒会话。
+- 凭证：`secrets.json` 里按 host 分开存（`gitlabHosts: { "<host>": { "token": "glpat-…" } }`），
+  面板「凭证」多一组「GitLab 实例 + 令牌」，空令牌 = 删掉这台实例的凭证；
+  摘要只回 `{ "<host>": "configured" }`，令牌永不出现在 `/state`、工具结果或唤醒文本里。
+- 已处理标签：`主理鱼:已处理`（GitLab 允许半角冒号，不像 Gitee）；标签由 `watch_ack`
+  按需创建（先查再建，409/already-exists 视为已存在），配置项 `defaultAckLabelGitlab` 可改品牌化的默认值。
+- watcher id 带 host（`gitlab:<host>/<group>/<proj>#<sessionId>`）：**两台实例上的同名项目不会互相覆盖**；
+  GitHub（`<repo>#<sid>`）与 Gitee（`gitee:<repo>#<sid>`）的 id 形状**一个字节都没变**，升级后已有守不受影响。
+
+**明确不支持**（第二阶段）：GitLab 的 Merge Request 评审监控。
+`watch_pr_start` / `watch_pr_status` / `watch_pr_stop` 与面板的 PR 模式遇到 GitLab 写法会**当场拒绝**并说明，
+不会静默按 GitHub 建一条每轮 404 的死守。
+
+**粘贴地址**：`https://<host>/<group>/<proj>` 分三种情况判定 —— 域名首标签是 `gitlab`、
+路径带 GitLab 独有尾巴 `/-/`（粘贴 issue / MR / tree 链接必带）、或该 host 已在面板里配过凭证，
+三者任一即认；都没有则拒绝并给出 `gitlab:host/group/proj` 写法，绝不把普通网页猜成仓库。
+这条是真机联调发现的：内网实例的域名常常不含 `gitlab`（`iris.hikvision.com.cn` 就是），
+从浏览器复制的链接原本会被整条拒掉。
+
+**实现要点**：`provider === 'gitee' ? … : …` 的二元分支收敛成命名能力判断
+（`isGitee(entry)` / `isGitlab(entry)` / `isGithub(entry)` / `isRestProvider(entry)` / `restTokenFor(entry)` /
+`gitlabHostOf(entry)` / `repoRefOf(entry)` / `watcherIdFor(...)`），主路径 60 多处分支逐个过了一遍。
+未知 provider（老状态文件里的手写值、测试注入的 `fake`）**原样保留**，不再被改写成 GitHub ——
+否则线程键 / Ticket id 全部对不上，表现为「守建了但永远不唤醒」。
+
+**验证边界**：离线用例覆盖 REST 归一、错误分类、标签与评论回写、watcher id / 凭证 / 面板契约。
+真机联调已做（自建实例 `iris.hikvision.com.cn`，GitLab 18.11）：
+只读 —— `/user`、`/projects/:id`、issues+MR 列表（字段逐条核对）、notes 过滤 system、标签分页、
+401 / 404 / 坏 host 的错误分类与脱敏；
+写 —— `watch_ack` 的 ensure-label → add_labels → 评论 → 回读 → 二次幂等，跑完删评论/摘标签/删标签并核对复原。
+步骤与踩坑记在 `docs/GitLab-真机联调清单.md`。
+
+**真机发现并已修的两个问题**（离线用例都测不出来）：
+
+1. 标签颜色少了 `#`：`ensureGitlabLabel` 默认写 `ededed`（Gitee 的形状），GitLab 回 400
+   `must be a valid color code` —— 等于**每一次 `watch_ack` 都卡在第一步**。现在默认 `#ededed`，
+   不带 `#` 的 6 位 hex 自动补，非法值回落。
+2. 内网域名的粘贴地址被整条拒：`https://iris.hikvision.com.cn/group/proj` 的 host 不含 `gitlab`，
+   早期「只看域名首标签」的规则直接报错。现在按三条证据认（`gitlab.*` 首标签 / 路径带 `/-/` /
+   该 host 配过凭证），都没有才拒。
+
+**交叉验证**：又装了官方 `glab` 1.138.0 当第二客户端，用 `glab api` 的原始 JSON 对拍我们的归一化结果
+（MR 列表逐字段、单条详情、评论过滤、标签、`number`=iid 语义），8 项一致；
+并在 `yingyiyang/dsh-iscan` 上跑了一遍 **issue 守闭环**（glab 建 issue → 列表读到 → ack 打标签/评论 → 回读
+→ 删评论/删标签/删 issue，11 项全过）。顺带确认 GitLab 18 的 issue 网页地址已变成 `/-/work_items/N`，
+粘贴地址规则已覆盖并加了用例。
+
+**合入前评审修掉的问题**（@MYCF711 在 PR #216 上提的 6 条，均已带用例）：
+
+1. **（P0）唤醒收尾行仍写「写回 GitHub」**：`wakeOptions` 里 `provider` 键写了两次，
+   `providerKind(entry.provider)` 被旧的 `entry.provider === 'gitee' ? … : 'github'` 覆盖。
+   删掉遗留行；`test/wake-sections` 的守卫从「有 provider 这个键」改成「值是归一化后的 provider」，
+   并新增 `test/gitlab-wake-chain.test.mjs` **走生产链**（`__test.pollWithItems`）断言正文含「写回 GitLab」。
+2. **（P0）issue 与 MR 共用 `issue:N` 槽位**：GitLab 的 issue / MR 各用独立 iid 序列（`issue #5` 与
+   `MR !5` 可并存），同号时逐轮互相覆盖 ⇒ **内容没变也每轮唤醒**，且 `watch_ack` 会把另一条连带标成已处理。
+  现在 **GitLab 的 MR 行记 `pr:N`**（`issueKey(item, provider)`），并按列表做一次性对账把旧
+   `issue:N` 行**整行搬**到 `pr:N`（cursor / delivered / handled 原样），所以老守升级后不会重报一轮。
+  刻意**只对 GitLab 生效**：GitHub / Gitee 的 `obs['issue:N']` 水位一个字节不动（那两家改键会让历史水位全部对不上）。
+3. **（P1）`WIP:` / `Draft:` 标题的普通 issue 被当成 MR**：`isMerge` 不再用标题判 MR，只认端点 kind 与
+   MR 专属字段；标题只补 `draft`。此前这条 issue 会去查 `/merge_requests/:iid/notes`（404），还会被默认
+   `skipDrafts` 当草稿 PR 静默过滤 —— 永远不唤醒。
+4. **（P1）`partial` 值域不一致**：MR 列表失败时返回 `'merge_requests'`，而生产侧只认 Gitee 的 `'pulls'`，
+   文案会指错「哪一半没拿到」。统一成 `'pulls'`。
+5. **（P2）host 校验两套规则**：`parseRepoSpec` 接受 `:99999`，`isGitlabHost` 却拒绝，
+   能建守但每轮都是 `invalid GitLab host`。现在共用 `isGitlabHost`；两段写法
+   `gitlab:my.group/proj` 也改为优先按 `group/proj` 解释（组名带点是合法的），不再把组名静默吞成实例名。
+6. **（P2）无协议写法不剥网页尾巴**：`gitlab:host/group/proj/issues/3` 会把 `issues/3` 当成 repo 的一部分，
+   建出一条每轮 404 的守。现在 `gitlab:` 前缀同样过 `stripGitlabWebTail`。
+
+另外按评审建议在 `docs/GitLab-真机联调清单.md` 补了**插件侧证书**一节：宿主用自己的 Node 跑 `fetch`，
+自签实例必须先让证书被系统信任（或设 `NODE_EXTRA_CA_CERTS`），否则只会看到 `fetch failed`。
+
+**还没在真机验**：面板「保存凭证」按钮的实际落盘、`watch_ack` 工具在真实会话被唤醒后的调用、
+两台实例令牌隔离、MR 评审（第二阶段）。
+
+**涉及文件**：`lib/gitlab.js`（新增，REST v4 适配层）、`lib/rooms/data-provider.js`
+（`createGitlabProvider`，复用 `defineProvider` 的 pins 与 acknowledge 阶段）、
+`lib/watch.js`（`parseRepoSpec` / `defaultAckLabelFor` / `statusView` / 抬头文案）、
+`lib/index.js`（轮询、凭证、ack、doctor、工具 schema 与回执、面板路由）、
+`lib/repo-scan.js`（GitHub 扫描不再把 GitLab 守误当 GitHub 仓库）、`client.js`（凭证面板与 provider 显示）、
+`scripts/sync-profile.mjs`、`package.json`（`./gitlab` 导出与 `files`）。
+
+## [2.0.122] - 2026-12-11
+
+> 修一个**让主理鱼完全失效**的真 bug：守全部 `enabled=true`、`err=无`、在实时轮询，
+> **却一条动态都送不出来**。面板上一切正常，所以它静默了很多轮。
+
+### Fixed
+
+- **`session-on-disk` 是终态 ⇒ 守永久静默**（2026-12-11 真机：重启 DSH 加载 2.0.121 后，
+  6 条守全部卡在 `deferReason: session-on-disk`，`magpie-croli` 的 `lastWake` 停在 5 天前）。
+
+  根因是**两层**，缺一不可：
+
+  1. `sessionPresence()` 判「会话在不在内存里」只有 `agents.get()` 一条路。
+     `get(id)` 的实现是 `return this.store.get(id)?.agent`（`dsh-agent/lib/index.js:596`）——
+     只查宿主内存 Map，**不查磁盘、不查 sessionQuery**；而定时器回调跑在非活跃上下文里，
+     `ctx.get(name, strict=true)` 在提供方 fiber 非 active 时静默返回 `undefined`
+     （`cordis/lib/index.js:1347-1360`），连 `get()` 都调不到。
+  2. **真正致命的那层**：就算服务拿到了、只是 store 里没这个会话，旧代码也照样写一句
+     「打开会话就自动恢复」然后 `return` —— **return 之前从不尝试恢复**。
+     而一条主理鱼守盯的正是用户本来就在用的会话：宿主重启后它不会被重新挂上，
+     也没人会为了一条不响的守专门去开窗口 ⇒ **defer 变成永久静默**。
+
+  修法三件：
+  - **`findLiveAgent()`**：`get()` 拿不到时用宿主的 `list()` 兜底（`dsh-agent/lib/index.js:614`，
+    读同一个 store 的数组形态），先按 `agent.id`、再按 `session.id` 匹配；
+  - **`recoverOrDeferSession()`**：磁盘证据在 ⇒ 用宿主自己的
+    `sessionController.resolveAgent()` 把会话**重新挂上**（官方 `dsh-schedule` 的定时唤醒
+    走的就是这条路，`dsh-schedule/lib/index.js:1576`；语义见
+    `dsh-api-session-controller/lib/types/agent.js:210-227`），**恢复成功后同一轮就投递**；
+    带 5 秒看门狗，失败原样降级成 defer 并写清真实原因，不判死、不停用；
+  - **文案分家**：「拿不到 agents 服务」（插件侧，重载 DSH）与「会话没打开」（用户侧，开窗口）
+    是两种完全不同的故障，不再共用一句话 —— 上一轮排查正是被那句含糊话带偏的。
+    新增 `agents-unavailable` 这一档 `deferReason`。
+
+  新增 `test/session-on-disk-recovery.test.mjs` **11 条**：三个场景（内存有 / 内存无磁盘有 /
+  内存无磁盘也无）各自钉死，外加「拿不到服务时的文案」「`list()` 兜底」「恢复失败不是终态」，
+  以及一条**注入验证**（把恢复拆掉 ⇒ 场景二的核心断言必须变红）。
+
+  真机等价验证（真实 `watchers.json` 只读副本 + 真实磁盘会话，同一份真实守状态）：
+
+  ```
+  修复前  defer = session-on-disk   投递 = 0
+  修复后  defer = null              投递 = 1   事件 = [session-recovered]
+  ```
+
+- **#80 同源修复：宿主重启后守仍绑旧 sessionId，被判「目标会话不在宿主里」**
+  （Hub 场景：接收会话重启 → 守报「会话已不在」，Hub 活着但整条链路死）。
+  根因与上一条**完全相同**：`resolveSessionTarget()` / `unwakeableTargetReason()`
+  判「目标在不在」也只有 `agents.get()` 一条路，而宿主重启后旧会话不在内存 store 里 ——
+  磁盘数据却完好无损。现在两处改用**同一个** `findLiveAgent`（get + list 兜底）+ 磁盘证据：
+  拿得到就放行；拿不到但磁盘在也放行（投递时会自动挂回来）。
+  按磁盘证据放行时**必须可见**：`watch_start` / `watch_pr_start` 的回执都带
+  `sessionNote`（JSON）或 `NOTE` 行（文本），文案抽成 `REVIVED_SESSION_NOTE` 一处。
+  新增 4 条用例钉住（放行 / 两边都没有仍然拒绝 / 活会话不标记 revived / list 兜底一致性）。
+
+- **第二层（真机验证时抓到的，同一 bug 的另一半）：恢复成功后又被判死一次。**
+  修好第一层后跑真机验证，看到 `session-recovered` 事件后面紧跟 `wake-failed`，
+  `deferReason` 停在 `busy` —— 因为**投递点自己又 get() 了一次**：
+  `wake()` 头部与投递前的复审各自重新查 `agents.get()`，而宿主 store 里那一刻还查不到，
+  刚救回来的会话被再判死一枪。现在恢复得到的 agent **一路传到底**
+  （`pollWithItems` → `wakeMerged` → `enqueueWake` / flush → `wake(resolvedAgent)`），
+  `wake()` 优先用传入的 agent，只有没传时才自己查（队列 flush / 直接调用路径不回归）。
+
+  另新增 `scripts/verify-real-wake.mjs`：用**真实 GitHub API + 真实磁盘会话**复现
+  「会话不在内存、磁盘在」，断言 `followup` 真的被调用 —— 本 bug 以后就靠它验，
+  而不是只看 `enabled=true` / `err=无`（那正是这次被骗的地方）。
+
+- **PR 守同样不再把「会话不在内存」当终态**：`pollPrOnce` 投递前补一次恢复。
+  但**只在磁盘证据明确存在时介入** —— PR 路径原本没有存活检查，一律「查不到就拦」
+  会让没有会话日志的宿主（测试、CI、纯 API 客户端）整条 PR 守被拦下，
+  那不是本 bug 要修的行为。回归由既有 `test/pr-followup.test.mjs` 19 条锁住。
+
+```
+真机验证（真实 GitHub API + 真实磁盘会话，scripts/verify-real-wake.mjs）
+  修复前  followup 调用 0 次  defer = session-on-disk
+  修复后  followup 调用 1 次  defer = null   events = [session-recovered, baseline]
+```
+
+### 说明
+
+本版**没有**改动唤醒文本、水位推进、ack 语义或面板渲染 —— 只改「目标会话找不找得到」与
+「defer 是不是终态」。既有 6 条 `session-on-disk` 用例与 17 条 `watch-target-session` 用例
+原样通过（向后兼容）。
+
 ## [2.0.121] - 2026-12-11
 
 > 本版主体来自外部贡献者 [@iJetLi](https://github.com/iJetLi) 的
@@ -3809,7 +3990,7 @@ renameSync(tmp, stateFile())
 
 没有中间档，用户只能二选一。现在加 `filters.trustedBots`：名单内的机器人不受 `skipBots` 影响。
 
-**向后兼容**：默认空数�� = 与旧行为完全一致（一刀切）。支持 `@` 前缀、大小写不敏感。
+**向后兼容**：默认空数组 = 与旧行为完全一致（一刀切）。支持 `@` 前缀、大小写不敏感。
 
 白名单只解「机器人」这一条，**不能绕过其它过滤** —— 草稿、已关闭、排除标签照旧拦。
 

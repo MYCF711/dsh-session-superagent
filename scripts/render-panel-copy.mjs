@@ -11,7 +11,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { deskForm, deskQueue, loadClient, walk, watcher } from '../test/fixtures/panel-harness.mjs'
+import { deskForm, deskHooks, deskQueue, loadClient, walk, watcher } from '../test/fixtures/panel-harness.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, 'docs', '面板文案.md')
@@ -81,6 +81,22 @@ for (const [tab, label] of TABS) {
     for (const item of unique) lines.push('- ' + item.replace(/\n/g, ' '))
   lines.push('')
 }
+
+// 凭证分区（设置 → 凭证）：GitLab 的「实例 / 令牌」两个输入 intro 只在打开这个分区时渲染，
+// 默认快照停在「来源」分区就永远收不到它们（issue #210 新增文案曾经漏过快照）。
+// 队列必须走 harness 的 deskHooks —— 它负责给子组件补上 4 个草稿槽（24..27）。
+const credsText = walk(render(desk, deskHooks({ snap, tab: 'settings', settingsSection: 'creds' })))
+  .filter((node) => node.type === '#text')
+  .map((node) => node.text.trim())
+  .filter(Boolean)
+const credsUnique = []
+for (const item of credsText) if (!credsUnique.includes(item)) credsUnique.push(item)
+lines.push('## 凭证（设置 → 凭证）')
+lines.push('')
+lines.push('`' + credsUnique.length + '` 条文字：')
+lines.push('')
+for (const item of credsUnique) lines.push('- ' + item.replace(/\n/g, ' '))
+lines.push('')
 
 // 首次使用（空态）：没配守、没凭证、没有用量 —— 客户第一眼看到的东西
 const emptySnap = {

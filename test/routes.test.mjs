@@ -520,7 +520,8 @@ test('/state 字段契约：client.js 引用的每个字段都必须真的回传
   assert.deepEqual(missingTop, [], '顶层缺字段：' + missingTop.join(', '))
   assert.ok(state.gh !== undefined, 'gh 必须回传')
 
-  const OPTIONAL_PER_WATCHER = new Set(['poll'])
+  // host 只在 GitLab 条目上出现（自建实例）；GitHub / Gitee 条目没有 host 是对的。
+  const OPTIONAL_PER_WATCHER = new Set(['poll', 'host'])
   const missingPer = [...perWatcher].filter((key) => !OPTIONAL_PER_WATCHER.has(key) && !(key in watcher))
   assert.deepEqual(missingPer, [], '每条缺字段：' + missingPer.join(', '))
 
