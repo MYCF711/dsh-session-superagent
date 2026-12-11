@@ -3,6 +3,49 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [Unreleased]
+
+### Fixed
+
+- **反向代理 / `--public-url` 部署下，面板写入恒 403 `cross-origin request refused`**
+  （2026-12-11 真机：DSH 以 `--host 192.168.50.144 --trusted-host dsh.mioto.me
+  --public-url https://dsh.mioto.me` 启动，浏览器经 Traefik 访问 `https://dsh.mioto.me` 时
+  面板任何写操作（建守、暂停、删除）全部 403；直连 `http://192.168.50.144:3080` 则正常）。
+
+  根因：`allowedWriteOrigin()` 要求请求的 authority **恒等于** `httpServer.getOrigin()`
+  （即宿主绑定地址），而反代把浏览器填的 Host / Origin（公网域名）原样透传，两者必然不等 ⇒ 恒拒。
+  #77（2.0.122）只覆盖到「反代域名恰好等于绑定地址」这一档，没覆盖域名 ≠ 绑定地址。
+
+  修法：非监听 authority（反代域名、`--trusted-host` 域名）不再由插件二次推导，改问宿主自己的
+  来源策略（`dsh-client-connection`，与宿主 `webserver/authorize` 同一套判定：回环 / 绑定地址 /
+  `trusted-host`）；命中后再要求 Origin 与请求 Host **同权威**（最外层是 http 还是 https 由反代决定，
+  插件推不出来，故只比 authority）。宿主策略缺席（老宿主 / headless / 单测假 ctx）时保持原行为一律
+  拒绝，不放宽；直连监听地址那一档仍按监听协议严格同源比对，`sec-fetch-site`、Origin 形状、跨站 403、
+  DNS rebinding（不可信 Host）语义全部不变。
+
+  该策略在宿主里**换过名**：0.2.2-rc.x 是 `connection.isTrusted()`，0.2.3-alpha 起是
+  `connection.isTrustedRequest()`（两条线都只有其中一个，且都只是 TS private、运行时挂在原型上）。
+  所以按宿主实际暴露的名字取，两个都没有才落进「策略缺席」分支 —— 只认一个名字的话，另一半宿主上
+  等于没修。
+
+  新增 `test/routes.test.mjs` 2 条：alpha 形状（反代域名可写 + Referer 回退 + 4 类拒绝 +
+  宿主策略缺席仍拒 + 无来源 CLI 仍可用）与 rc.x 形状（策略叫 `isTrusted` 时同样可写，跨站 / rebinding
+  仍 403）。第二条在只认 `isTrustedRequest` 的版本上是红的（已实测退回去后该条转红）。
+  routes 87/87；全量 1678 项 **1677 通过 / 1 跳过（Windows ACL 专用）/ 0 失败**，exit 0。
+
+  真机验证（两个隔离实例 `--host 127.0.0.1 --port 310x --trusted-host example.test
+  --public-url https://example.test`，只替换插件本体；本机 dsh `0.2.3-alpha.4`）：
+
+  | 请求（已带该 authority 的登录 cookie） | 本分支 | 2.0.122 |
+  |---|---|---|
+  | `Host: example.test` + `Origin: https://example.test` | **200 写入成功** | 403 `cross-origin request refused` |
+  | `Host: 127.0.0.1:3100` + `Origin: http://127.0.0.1:3100`（直连） | 200 | 200 |
+  | 直连但 `Origin: https://127.0.0.1:3100`（scheme 不符） | 403 cross-origin | 403 cross-origin |
+  | `Host: rebind.example`（未登记的域名） | 403 forbidden（宿主闸门） | 403 forbidden |
+  | `Origin: https://evil.example`（跨站） | 403 forbidden（宿主闸门） | 403 forbidden |
+
+  `0.2.2-rc.x` 形状（策略叫 `isTrusted`）由上面第二条用例覆盖，未再起第二套真机实例。
+
 ## [2.0.123] - 2026-12-11
 
 ### Added：GitLab（含自建实例）成为第三个数据源（issue #210，第一阶段）
