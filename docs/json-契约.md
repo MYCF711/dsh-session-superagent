@@ -34,6 +34,7 @@
 |---|---|
 | `repo` | 稳定 |
 | `provider` | 稳定 |
+| `host` | 可选 |
 | `executionMode` | 稳定 |
 | `sessionId` | 稳定 |
 | `enabled` | 稳定 |

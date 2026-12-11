@@ -11,6 +11,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
+// 队列只有一份真源：预览与契约测试共用 test/fixtures/panel-harness.mjs 的 deskHooks，
+// 免得测试桩/预览脚本各自维护一份位置化数组（加一个 useState 就会静默错位）。
+import { deskHooks as panelDeskHooks } from '../test/fixtures/panel-harness.mjs'
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = process.argv[2] || join(ROOT, 'preview-panel.html')
 
@@ -158,7 +162,10 @@ const snapshot = {
     defaults: { sessionMaxWakes: 12, maxWakesPerHour: 6, isolateKeepDays: 3 },
     // issue #11：品牌与两家默认 ack 标签（client.js 从 /state 顶层读）
     brandName: '主理鱼',
-    defaultAckLabels: { github: '主理鱼:已处理', gitee: '主理鱼-已处理' },
+    defaultAckLabels: { github: '主理鱼:已处理', gitee: '主理鱼-已处理', gitlab: '主理鱼:已处理' },
+    // issue #210：GitLab 凭证只回「哪些实例配过」（host → configured），令牌永不下发；
+    // 预览给一个自建实例，凭证分区才能同时看到摘要行与两个空输入框。
+    gitlabHosts: { 'gitlab.example.com': 'configured' },
     retryPolicy: { budgetAttempts: 6, slowCapMinutes: 120 },
     sessionUsage: { used: 3, cap: 12, capped: 0 },
     tokenScopes: { ok: true, scopes: ['repo', 'read:org'] },
@@ -390,10 +397,8 @@ const editingHooks = (dirty = false, snap = snapshot) => {
   hooks[9] = { ...editDraft, goal: dirty ? '修改后的目标' : editDraft.goal }
   return hooks
 }
-const deskHooks = ({ snap = snapshot, tab = 'overview', notice = null, glossary = false, update = null, settingsSection = 'source', tabName = '主理鱼' } = {}) => [
-  snap, tab, notice, blankForm, '', '', false, [], null, {}, '', glossary, update, false, settingsSection, null, null, false, null, '', '', null, null,  // 末尾：ghDir / giteeToken / traceResult / updateResult / tabName
-  tabName,
-]
+// 预览只负责补上「这份样本快照」；槽位顺序与凭证分区的 GitLab 占位由 harness 统一维护。
+const deskHooks = (options = {}) => panelDeskHooks({ snap: snapshot, ...options })
 
 const ONLY_NAME = (process.argv.find((a) => a.startsWith('--only=')) || '').slice('--only='.length)
 

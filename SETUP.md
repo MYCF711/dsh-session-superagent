@@ -34,7 +34,7 @@ printf 'DSH_PROFILE=%s\nDSH_HOME=%s\n' "${DSH_PROFILE-}" "${DSH_HOME-}"
 按顺序问以下五项。引号内是可改写的短模板，不要合并成问卷。
 
 1. **仓库**
-   「要盯哪个仓库？推荐：当前仓库（GitHub 用 `owner/name`，Gitee 用 `gitee:owner/name`）；直接用当前仓库最少抄录，也不容易绑错。」
+   「要盯哪个仓库？推荐：当前仓库（GitHub 用 `owner/name`，Gitee 用 `gitee:owner/name`，GitLab 用 `gitlab:group/project`、自建实例用 `gitlab:host/group/project`）；直接用当前仓库最少抄录，也不容易绑错。」
 2. **绑定会话**
    「绑到当前这个会话吗？推荐：当前会话；`watch_start` 只唤醒调用它的会话，不必新开窗口或 agent。」
    若答案是否，让操作者打开目标会话后从本剧本继续；不要编造 `sessionId` 参数。
@@ -54,8 +54,8 @@ printf 'DSH_PROFILE=%s\nDSH_HOME=%s\n' "${DSH_PROFILE-}" "${DSH_HOME-}"
 
 - **安装**：目标 profile；执行 `dsh plugin --profile <profile> add dsh-session-superagent`，已挂载则跳过重复安装。
 - **绑定**：仓库、当前会话、过滤/作者白名单、`isolated`（开启时含 `workdir`）、goal。
-- **默认值**：`intervalSec:60`、单次 5 条、单 watcher 每小时 6 次、整会话每小时 12 次、默认 ack 标签（GitHub `主理鱼:已处理` / Gitee `主理鱼-已处理`）—— 这三项（`brandName` / `defaultAckLabel` / `defaultAckLabelGitee`）可由插件配置覆盖，计划里按**实际配置**写，见 README「配置」一节；未选的过滤参数省略。
-- **操作者步骤**：需要登录时在自己终端跑 `gh auth login`；token 只填面板凭证字段。Gitee 需要 ack 时先建标签 `主理鱼-已处理`（Gitee 不允许半角冒号），GitHub 首次 ack 会自动建 `主理鱼:已处理`。
+- **默认值**：`intervalSec:60`、单次 5 条、单 watcher 每小时 6 次、整会话每小时 12 次、默认 ack 标签（GitHub `主理鱼:已处理` / Gitee `主理鱼-已处理` / GitLab `主理鱼:已处理`）—— 这几项（`brandName` / `defaultAckLabel` / `defaultAckLabelGitee` / `defaultAckLabelGitlab`）可由插件配置覆盖，计划里按**实际配置**写，见 README「配置」一节；未选的过滤参数省略。
+- **操作者步骤**：需要登录时在自己终端跑 `gh auth login`；token 只填面板凭证字段。GitHub 与 GitLab 首次 ack 会自动建 `主理鱼:已处理`；Gitee 需要 ack 时先建标签 `主理鱼-已处理`（Gitee 不允许半角冒号）。GitLab 的令牌按实例分开填：面板「设置 → 凭证 → GitLab 实例 / GitLab 令牌」，自建实例请写域名（可带端口），不要带 `https://`。
 - **写入与回滚**：`watch_start` 会保存 watcher 并开始轮询；可用 `watch_stop({repo})` 暂停，确认不再需要时用 `watch_stop({repo,delete:true})` 删除配置。
 - **验收**：下列第 5 节全部步骤；`watch_ack` 是否执行、是否回写评论，以及评论正文，都列清楚。
 

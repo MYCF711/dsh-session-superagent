@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-superagent",
-  "version": "2.0.122",
+  "version": "2.0.123",
   "workspaces": [
     "packages/*"
   ],
@@ -10,6 +10,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./watch": "./lib/watch.js",
+    "./gitlab": "./lib/gitlab.js",
     "./rooms/watermark-state": "./lib/rooms/watermark-state.js",
     "./rooms/watermark-decision": "./lib/rooms/watermark-decision.js",
     "./rooms/data-provider": "./lib/rooms/data-provider.js",
@@ -67,6 +68,7 @@
     "lib/body.js",
     "lib/images.js",
     "lib/gitee.js",
+    "lib/gitlab.js",
     "lib/gates.js",
     "lib/state-migration.js",
     "lib/update.js",
