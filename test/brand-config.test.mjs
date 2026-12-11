@@ -32,10 +32,13 @@ const {
   statusView,
 } = await import('../lib/watch.js')
 const { DEFAULT_ACK_LABEL_GITEE } = await import('../lib/gitee.js')
+const { DEFAULT_ACK_LABEL_GITLAB } = await import('../lib/gitlab.js')
 
 const BRAND = '夜莺'
 const ACK_GITHUB = '夜莺:已处理'
 const ACK_GITEE = '夜莺-已处理'
+// GitLab 允许半角冒号（不像 Gitee），所以品牌化的默认值就是带冒号的那个。
+const ACK_GITLAB = '夜莺:已处理'
 
 const tools = []
 const routes = new Map()
@@ -52,7 +55,7 @@ const ctx = {
   on() {},
   effect: (fn) => fn(),
 }
-apply(ctx, { brandName: BRAND, defaultAckLabel: ACK_GITHUB, defaultAckLabelGitee: ACK_GITEE })
+apply(ctx, { brandName: BRAND, defaultAckLabel: ACK_GITHUB, defaultAckLabelGitee: ACK_GITEE, defaultAckLabelGitlab: ACK_GITLAB })
 
 /** 造一个只够 /state 用的假 req/res（与 doctor-routes 同形）。 */
 async function getState() {
@@ -106,9 +109,15 @@ test('normalize：trim、空值回落、非法 Gitee 标签回落默认', () => 
   assert.equal(resolved.brandName, BRAND)
   assert.equal(resolved.defaultAckLabels.github, DEFAULT_ACK_LABEL, '空值要回落默认')
   assert.equal(resolved.defaultAckLabels.gitee, DEFAULT_ACK_LABEL_GITEE, '半角冒号在 Gitee 上非法，必须回落默认')
+  assert.equal(resolved.defaultAckLabels.gitlab, DEFAULT_ACK_LABEL_GITLAB, '没配 GitLab 时回落默认')
 
-  const valid = resolveBrandConfig({ defaultAckLabelGitee: ACK_GITEE })
+  const valid = resolveBrandConfig({ defaultAckLabelGitee: ACK_GITEE, defaultAckLabelGitlab: ACK_GITLAB })
   assert.equal(valid.defaultAckLabels.gitee, ACK_GITEE, '合法的 Gitee 标签要保留')
+  assert.equal(valid.defaultAckLabels.gitlab, ACK_GITLAB, 'GitLab 允许半角冒号，品牌标签要保留')
+
+  // GitLab 的 add_labels 是逗号分隔列表：带逗号的标签永远加不上，必须回落默认。
+  const comma = resolveBrandConfig({ defaultAckLabelGitlab: '夜莺,已处理' })
+  assert.equal(comma.defaultAckLabels.gitlab, DEFAULT_ACK_LABEL_GITLAB, '带逗号的 GitLab 标签非法，回落默认')
 })
 
 test('唤醒抬头与合并抬头都用配置的品牌名；默认仍是「主理鱼」', () => {
@@ -130,9 +139,13 @@ test('唤醒抬头与合并抬头都用配置的品牌名；默认仍是「主�
 })
 
 test('statusView 用配置的默认 ack（按 provider），显式 ack 不动', () => {
-  const options = { defaultAckLabels: { github: ACK_GITHUB, gitee: ACK_GITEE } }
+  const options = { defaultAckLabels: { github: ACK_GITHUB, gitee: ACK_GITEE, gitlab: ACK_GITLAB } }
   assert.equal(statusView([{ repo: 'a/b', provider: 'github', sessionId: 's' }], options).watchers[0].ackLabel, ACK_GITHUB)
   assert.equal(statusView([{ repo: 'a/b', provider: 'gitee', sessionId: 's' }], options).watchers[0].ackLabel, ACK_GITEE)
+  assert.equal(
+    statusView([{ repo: 'g/p', provider: 'gitlab', host: 'gitlab.example.com', sessionId: 's' }], options).watchers[0].ackLabel,
+    ACK_GITLAB,
+  )
   assert.equal(
     statusView([{ repo: 'a/b', provider: 'github', sessionId: 's', ackLabel: 'team:done' }], options).watchers[0].ackLabel,
     'team:done',
@@ -140,6 +153,7 @@ test('statusView 用配置的默认 ack（按 provider），显式 ack 不动', 
   // 不传时保持旧默认
   assert.equal(statusView([{ repo: 'a/b', provider: 'github', sessionId: 's' }]).watchers[0].ackLabel, DEFAULT_ACK_LABEL)
   assert.equal(statusView([{ repo: 'a/b', provider: 'gitee', sessionId: 's' }]).watchers[0].ackLabel, DEFAULT_ACK_LABEL_GITEE)
+  assert.equal(statusView([{ repo: 'g/p', provider: 'gitlab', sessionId: 's' }]).watchers[0].ackLabel, DEFAULT_ACK_LABEL_GITLAB)
 })
 
 test('/state 顶层下发 brandName 与 defaultAckLabels；缺省 ack 按品牌派生，显式 ack 不覆盖', async () => {
@@ -157,16 +171,25 @@ test('/state 顶层下发 brandName 与 defaultAckLabels；缺省 ack 按品牌�
       id: 'acme/explicit#session-brand', repo: 'acme/explicit', provider: 'github',
       sessionId: 'session-brand', intervalSec: 60, enabled: false, ackLabel: 'team:done',
     },
+    'gitlab:gitlab.example.com/team/app#session-brand': {
+      id: 'gitlab:gitlab.example.com/team/app#session-brand', repo: 'team/app', provider: 'gitlab',
+      host: 'gitlab.example.com', sessionId: 'session-brand', intervalSec: 60, enabled: false,
+    },
   }
   __test.writeState(state)
 
   const body = await getState()
   assert.equal(body.brandName, BRAND, '/state 必须下发品牌名')
-  assert.deepEqual(body.defaultAckLabels, { github: ACK_GITHUB, gitee: ACK_GITEE })
+  assert.deepEqual(body.defaultAckLabels, { github: ACK_GITHUB, gitee: ACK_GITEE, gitlab: ACK_GITLAB })
   const byId = new Map(body.watchers.map((w) => [w.id, w]))
   assert.equal(byId.get('acme/legacy#session-brand').ackLabel, ACK_GITHUB)
   assert.equal(byId.get('gitee:acme/legacy#session-brand').ackLabel, ACK_GITEE)
   assert.equal(byId.get('acme/explicit#session-brand').ackLabel, 'team:done', '已有显式 ack 不能被默认覆盖')
+  // GitLab 守：默认 ack 走 GitLab 那张表；host 必须下发，否则面板编辑会拼错仓库写法。
+  const gitlabRow = byId.get('gitlab:gitlab.example.com/team/app#session-brand')
+  assert.equal(gitlabRow.provider, 'gitlab')
+  assert.equal(gitlabRow.host, 'gitlab.example.com')
+  assert.equal(gitlabRow.ackLabel, ACK_GITLAB)
 })
 
 test('历史 Gitee 守存的旧标签仍被迁移，但不吞掉配置默认值', () => {

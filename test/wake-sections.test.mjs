@@ -100,7 +100,13 @@ test('gitee 守的收尾行说「写回 Gitee」；生产调用链必须真的�
   const start = src.indexOf('const wakeOptions = {')
   assert.ok(start > 0, '找不到 wakeOptions 定义')
   const block = src.slice(start, src.indexOf('\n  }', start))
-  assert.match(block, /provider:\s*entry\.provider/, 'wakeOptions 必须带 provider：' + block.slice(0, 240))
+  // 2026-12-11 评审 P0-1：这里以前写的是 `/provider:\s*entry\.provider/` ——
+  // 它只认那条**遗留的错行**（`entry.provider === 'gitee' ? … : 'github'`），
+  // 于是一条 GitLab 守的唤醒正文照样写着「写回 GitHub」，而守卫反而是绿的。
+  // 现在钉归一化后的取值：必须走 providerKind(entry.provider)。
+  assert.match(block, /provider:\s*providerKind\(entry\.provider\)/, 'wakeOptions 必须带归一化后的 provider：' + block.slice(0, 240))
+  // 同时钉住「只出现一次」：重复键会被后者静默覆盖，正是这次的真凶。
+  assert.equal((block.match(/^\s*provider:/gm) || []).length, 1, 'wakeOptions 里 provider 只能有一个：' + block.slice(0, 240))
 })
 
 test('buildWakeSections：全量 section 顺序稳定，形状统一且可重复', () => {

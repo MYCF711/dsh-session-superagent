@@ -302,7 +302,37 @@ export const deskQueue = (snapshot, editing = null, draft = {}, tab = 'overview'
   // 0.9.263 追加 traceResult（判定页内联追溯）—— 仍然只能在末尾追加
   // 0.9.271 追加 updateResult（界面内安装回执）—— 仍然只能在末尾追加
   // 0.10.13 追加 tabName（设置→来源的页签名称草稿）—— 只能追加在最后
+  // issue #210 起 GitLab 凭证草稿放在独立子组件 GitlabCredentialFields（不进父级队列）；
+  // 只有「设置 → 凭证」渲染它，deskHooks() 在该分区追加两个空占位（index 24/25）。
   [snapshot, tab, null, deskForm, '', '', false, [], editing, draft, search, glossary, update, false, 'source', null, null, false, null, '', '', null, null, tabName]
+
+/**
+ * 主面板整棵树的 hook 队列：预览脚本（scripts/render-preview.mjs）与契约测试共用这一份，
+ * 避免「预览按旧位置传值、面板已经挪槽」这种静默错位。
+ *
+ * 基础 24 个槽是 SuperagentPage 自己的 useState；GitLab 凭证草稿由子组件自持，
+ * 只在 settingsSection === 'creds' 时追加四个槽（index 24/25 = 实例域名/令牌，26/27 = 两个 hint 的 InfoTip）。
+ */
+export const deskHooks = ({
+  snap,
+  tab = 'overview',
+  notice = null,
+  glossary = false,
+  update = null,
+  settingsSection = 'source',
+  tabName = '主理鱼',
+} = {}) => {
+  assert.ok(snap, 'deskHooks 需要一份 /state 快照')
+  const queue = deskQueue(snap, null, {}, tab, '', glossary, update, tabName)
+  queue[2] = notice
+  queue[14] = settingsSection
+  if (tab === 'settings' && settingsSection === 'creds') {
+    // 24/25：GitlabCredentialFields 的实例域名 / 令牌草稿；
+    // 26/27：两个字段各自带 hint，各挂一个 FallbackInfoTip 的 open 状态（false）。
+    queue.push('', '', false, false)
+  }
+  return queue
+}
 
 export const watcher = (repo, extra = {}) => ({
   repo,
