@@ -190,6 +190,10 @@ https://iris.corp.example/group/project/-/issues/8  # 域名不含 gitlab 的自
 - **写操作要确认**：`POST/PATCH/PUT/DELETE` 必须显式传 `confirm: true`。
   例外是 `watch_ack` —— 它本身**就是**人的显式确认动作（「这条我看过了」），带 `comment: true` 时才会额外写评论；
   不给 `comment` 时只打标签，也不再额外要一次 `confirm`。
+- **反向代理 / `--public-url` 部署**：面板写请求的 Host 可信性由宿主判定（回环 / 绑定地址 /
+  `--trusted-host`），所以反代域名要登记进宿主，例如
+  `dsh web --host 192.168.50.144 --trusted-host dsh.example.com --public-url https://dsh.example.com`；
+  没登记过的域名写入仍按跨站拒绝（`403 cross-origin request refused`）。
 - **只在空闲时注入**：会话忙时只排队，不打断你。
 - **轮询有延迟**：延迟等于轮询间隔，不是 webhook。
 - **服务端改动要重载宿主**：客户端热重载只覆盖界面。
@@ -211,7 +215,7 @@ https://iris.corp.example/group/project/-/issues/8  # 域名不含 gitlab 的自
 
 ## 验证
 
-当前共 1676 项单测；以下为 2.0.0 大版本以来的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与工具注册通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
+当前共 1678 项单测；以下为 2.0.0 大版本以来的验证记录：20 房边界、11 项 UI 静态审计。隔离 preflight **exit 0：41 PASS + 3 个预期 SKIP**，profile 0 漂移；2.0.1 headless 实例启动、重挂 interval 与工具注册通过。新导航真实 Chromium **18/18**：旧中栏缺席、会话隔离、全局目标会话新建、头部 pressed/toggle/Tooltip、键盘、双主题与 700px 完整矩阵通过。两组双盲均已签收：核心 25 请求与 10 类跨会话写保护零发现，UI 原四项复核全部 CLOSED。用户已确认整版 UI 并允许推实验仓；已合入主仓 main，tag / Release / npm 同批发。
 
 ### 贡献归属门禁
 
