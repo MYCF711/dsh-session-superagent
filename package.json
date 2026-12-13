@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-superagent",
-  "version": "2.0.124",
+  "version": "2.0.125",
   "workspaces": [
     "packages/*"
   ],
