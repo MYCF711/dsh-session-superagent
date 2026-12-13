@@ -1839,6 +1839,73 @@ test('非回环 IPv4 同源写入成功，Referer 回退与无来源 CLI 仍可�
   }
 })
 
+test('反向代理 / public-url 部署：宿主认可的反代域名可写，跨站与不可信域名仍 403', async () => {
+  const path = '/session-superagent/watch'
+  // 真机形态：DSH 以 --host 192.168.50.144 --trusted-host dsh.example.test --public-url 启动，
+  // 浏览器经 Traefik 访问 https://dsh.example.test，Host/Origin 都是公网域名（≠ 监听地址）。
+  const publicHost = 'dsh.example.test'
+  ctx.get = (name) => (name === 'connection'
+    ? { isTrustedRequest: ({ headers }) => headers.host === publicHost }
+    : null)
+  try {
+    const created = await call('POST', path, { repo: 'o/proxied', sessionId: 's1' },
+      { host: publicHost, origin: 'https://' + publicHost })
+    assert.equal(created.statusCode, 200)
+    const { id } = created.json()
+    // Referer 回退（Origin 缺席）在反代下同样可用。
+    const paused = await call('POST', path, { action: 'pause', id },
+      { host: publicHost, referer: 'https://' + publicHost + '/?panel=1' })
+    assert.equal(paused.statusCode, 200)
+    assert.equal((await call('GET', '/session-superagent/state')).json()
+      .watchers.find((w) => w.id === id)?.enabled, false)
+
+    for (const [why, headers] of [
+      ['Origin 与该 Host 不同权威', { host: publicHost, origin: 'https://evil.example' }],
+      ['Origin 带路径不是纯 authority', { host: publicHost, origin: 'https://' + publicHost + '/' }],
+      ['宿主不认的域名（DNS rebinding 形态）', { host: 'rebind.example', origin: 'http://rebind.example' }],
+      ['宿主认可但显式跨站标记', { host: publicHost, origin: 'https://' + publicHost, 'sec-fetch-site': 'cross-site' }],
+    ]) {
+      const res = await call('POST', path, { repo: 'o/proxied-rejected', sessionId: 's1' }, headers)
+      assert.equal(res.statusCode, 403, why)
+      assert.equal(res.json().error, 'cross-origin request refused')
+    }
+
+    // 宿主策略缺席（老宿主 / headless / 假 ctx）：保持 2.0.122 行为，反代域名一律拒绝，不放宽。
+    ctx.get = () => null
+    assert.equal((await call('POST', path, { repo: 'o/proxied-nohost', sessionId: 's1' },
+      { host: publicHost, origin: 'https://' + publicHost })).statusCode, 403)
+    // 无来源 CLI 不受影响。
+    const cli = await call('POST', path, { action: 'delete', id }, { host: publicHost })
+    assert.equal(cli.json().deleted, true)
+  } finally {
+    ctx.get = () => null
+  }
+})
+
+test('反向代理：0.2.2-rc.x 宿主的来源策略叫 isTrusted（不是 isTrustedRequest）时同样可写', async () => {
+  const path = '/session-superagent/watch'
+  // 同一个纯策略 isTrustedApiRequest 在 0.2.2-rc.x 上暴露成 isTrusted，0.2.3-alpha 起才叫
+  // isTrustedRequest（两条线都只有其中一个名字）。只认一个名字的话，另一半宿主永远落进
+  // 「策略缺席」分支，反代写入照旧 403。
+  const publicHost = 'dsh.rcx.example'
+  ctx.get = (name) => (name === 'connection'
+    ? { isTrusted: ({ headers }) => headers.host === publicHost }
+    : null)
+  try {
+    const created = await call('POST', path, { repo: 'o/rcx', sessionId: 's1' },
+      { host: publicHost, origin: 'https://' + publicHost })
+    assert.equal(created.statusCode, 200, 'rc.x 宿主上反代写入应可写')
+    const { id } = created.json()
+    assert.equal((await call('POST', path, { repo: 'o/rcx-bad', sessionId: 's1' },
+      { host: publicHost, origin: 'https://evil.example' })).statusCode, 403)
+    assert.equal((await call('POST', path, { repo: 'o/rcx-rebind', sessionId: 's1' },
+      { host: 'rebind.example', origin: 'http://rebind.example' })).statusCode, 403)
+    await call('POST', path, { action: 'delete', id }, { host: publicHost })
+  } finally {
+    ctx.get = () => null
+  }
+})
+
 test('跨站或无效来源写入必须 403 且状态不变（T19）', async () => {
   const host = '127.0.0.1:65466'
   const origin = 'http://' + host
