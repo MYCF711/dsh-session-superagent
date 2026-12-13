@@ -3,6 +3,55 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.126] - 2026-12-14
+
+### Added：兼容「当前版本到最新版本」的宿主区间（issue 220）
+
+用户要求原话：「我需要的是兼容当前版本和最新版本」「是当前版本到最新版本，不是只兼容两个」。
+
+所以这次不是按版本号写分支，而是**让判据对版本不敏感**，再把安装区间一次放开。
+
+#### ① 会话存活判据改成布局无关
+
+宿主 0.3.0-rc.1 换了会话持久化：新增 `@deepseek-ai/dsh-session-persistence-sqlite`，数据进
+`<DSH_HOME>/sessions.sqlite`，冷数据归档成 `<uuid>.jsonl.zst`。该包内 **`session.v4` 出现 0 次** ——
+只认旧文件名的 `sessionLogFile()` 在新宿主上永远返回 null，于是「没挂进内存但没删」的会话会被判成
+「已删除」，重新走上 2.0.119 那次自动停用事故。
+
+新增 `sessionDirOf()`：判据从「日志文件在不在」放宽到「**会话目录在不在且非空**」。
+
+两代宿主的目录形状是同一个 `<DSH_HOME>/sessions/<projectKey(cwd)>/<sessionId>/` —— 0.3 的
+`sessionDir()` 是 `join(projectDir(root, cwd), encodeSegment(id))`，而 `encodeSegment` 对
+`[A-Za-z0-9._-]` 是恒等，会话 id 全是这类字符。
+
+**用目录而不是再认一个新文件名**，就不需要判断宿主版本、也不需要预知下一代把数据放哪。
+这是范围兼容，不是两版本分支。
+
+「非空」是防呆：真实 0.2 数据核对过 7468 个会话目录**全部**含日志文件、**0 个空目录**，
+说明删除会连目录一起删；但 0.3 有 set-aside/恢复机制可能留空壳，空目录不算证据。
+
+#### ② `engines.dsh` 放到 `>=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`
+
+⚠ 必须写成两段，单段 `>=0.2.2-rc.1 <0.4.0-0` **不认 0.3.0-rc.1**：semver 默认模式下预发布版本
+只有在「某个比较子与它 core tuple 相同」时才可能被接纳，而 0.3.0 没有任何比较子。
+（也别写 `>=0.3.0-rc.1-0`：`rc.1-0` 的预发布标识比 `rc.1` 高，rc.1 反而不满足。）
+
+### 真机验证（隔离实例，未碰运行中的宿主）
+
+在独立 `DSH_HOME` 里装 `@deepseek-ai/dsh@0.3.0-rc.1`，把本插件装进它的 `web` profile：
+
+- `dsh plugin --profile web add file:<tarball>` **安装闸通过**（放宽前会被 engines 直接拒绝）
+- 启动后诊断端点：`插件版本 2.0.125 / 挂载 routes=16 failed=0 / 值守 15 条 / 轮询正常`
+- 路由存在性对照：`/session-superagent/state` → 401（已注册），`/session-superagent/nope` → 404
+
+### 已知边界
+
+- 0.3 上 `sessionProjections` 是新增服务，但本插件不继承官方 engines，**不需要它**
+- 本仓库 `cordis.patch.yml` 只 insert 两行、不覆盖官方 preset 工具清单，所以 0.3 的工具改名
+  （`tool-office→tool-document` 等）与本插件无关
+- 宿主侧依赖兼容：cordis 4.2.0 ∈ `^4.0.1`、schemastery 3.20.0 ∈ `^3.18.5`、
+  `dsh-client-ui-primitives` 在 0.3 包内仍存在
+
 ## [2.0.125] - 2026-12-14
 
 ### Fixed

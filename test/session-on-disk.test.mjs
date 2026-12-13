@@ -270,3 +270,51 @@ test('走投递路径（有内容要唤醒）时同样不判死：磁盘还在�
     '不许写「会话已不在」，实际：' + entry.lastError)
   assert.equal(entry.deferReason, 'session-on-disk', '要说明是「磁盘上还在、宿主里没有」这一档')
 })
+
+// ── 跨宿主版本：0.3.0-rc.1 换了持久化，会话目录里没有 session.v4.jsonl.zstd ──
+//
+// 用户 2026-12-14 的要求是「兼容当前版本到最新版本」，不是只兼容两个版本。
+// 所以这里不钉版本号，而是钉**判据本身对布局不敏感**：
+//
+//   0.2.x  <sessions>/<projectKey>/<sid>/session.v4.jsonl.zstd
+//   0.3.x  <sessions>/<projectKey>/<sid>/            + <sessions>/sessions.sqlite
+//
+// 两代共同点是「每个会话一个目录、目录名就是 sessionId」（0.3 的 encodeSegment
+// 对 [A-Za-z0-9._-] 是恒等，而会话 id 全是这类字符）。判据因此落在**目录**上。
+
+test('0.3 布局：目录在、但没有 session.v4.jsonl.zstd（数据进了 sessions.sqlite）→ 仍算在磁盘上', async () => {
+  const sessionId = 'session-03-sqlite-layout'
+  // 关键：故意不造 session.v4.jsonl.zstd，只留目录和别的文件
+  const dir = join(home, 'sessions', 'group-03', sessionId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'lease.json'), '{"holder":"host"}')
+  __test.resetSessionIndex()
+
+  assert.equal(__test.sessionExistsOnDisk(sessionId), true,
+    '0.3 把数据写进 sqlite 后，目录里没有旧日志文件 —— 判据不能因此说会话没了')
+
+  const entry = makeEntry('o/r#03-layout', { sessionId, sessionMissingSince: '2026-12-01T00:00:00.000Z' })
+  await __test.pollWithItems(makeCtx({ agent: undefined }), entry, 60000, parsed([]), null,
+    { wake: () => ({ ok: true }) })
+
+  assert.notEqual(entry.enabled, false, '新宿主上更不能因为「找不到旧文件名」就把守停掉')
+  assert.ok(!String(entry.lastError || '').includes('归档或删除'),
+    '数据明明在盘上，不许写「已归档或删除」，实际：' + entry.lastError)
+})
+
+test('空目录不算证据：会话被删后只留下空壳 → 仍然判 missing（不许无限留着）', async () => {
+  const sessionId = 'session-03-empty-shell'
+  const dir = join(home, 'sessions', 'group-03-empty', sessionId)
+  mkdirSync(dir, { recursive: true })
+  __test.resetSessionIndex()
+
+  // 反向保证：放宽到「目录存在」之后，空壳目录不能被当成活会话，
+  // 否则删掉的会话会永久留着、每轮白轮询一次。
+  assert.equal(__test.sessionExistsOnDisk(sessionId), false,
+    '空目录没有任何证据，不能判存在')
+
+  const entry = makeEntry('o/r#03-empty', { sessionId, sessionMissingSince: '2026-12-01T00:00:00.000Z' })
+  await __test.pollWithItems(makeCtx({ agent: undefined }), entry, 60000, parsed([]), null,
+    { wake: () => ({ ok: true }) })
+  assert.equal(entry.enabled, false, '空壳目录 + 内存没有 ⇒ 仍然要按 missing 停用')
+})
