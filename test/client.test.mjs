@@ -277,6 +277,34 @@ test('主理鱼面板：失败会在「需要关注」里变成一条可读问�
   assert.ok(text.includes('未配置 token'), '凭证提示也算一条问题')
 })
 
+test('主理鱼面板：gh 可用时「未配置 token」不再算问题（issue 219）', () => {
+  // 2026-12-12 issue 219 原话：「gh 能操作私有库，但是现在不支持，只支持 token 的方式……
+  // 若有 gh，应当优先用 gh」。根因是面板把「没配 token」列进「需要关注」，
+  // 而 gh CLI 登录态本来就是默认且够用的凭证来源 —— 用户看到那句话就以为必须配 token。
+  const { registrations, render } = loadClient()
+  const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')
+  const base = {
+    loading: false, error: null,
+    body: {
+      sessionGoal: null, sessionTitle: '会话',
+      credentials: { token: 'none', sshKeyPath: 'none' },
+      watchers: [watcher('a/b', { id: 'a/b#s1', enabled: true })],
+    },
+  }
+  const form = { repo: '', intervalSec: '60', goal: '', labels: '', onlyAssigned: false, activeHours: '', isolated: false, workdir: '' }
+  const textOf = (snapshot) => walk(render(desk, deskQueue(snapshot, form)))
+    .filter((n) => n.type === '#text').map((n) => n.text).join(' ')
+
+  // gh 可用 + 没配 token ⇒ 这是正常状态，不该出现在「需要关注」里
+  const ghOk = textOf({ ...base, body: { ...base.body, gh: { ok: true, version: 'gh version 2.101.0' } } })
+  assert.ok(!ghOk.includes('未配置 token'),
+    'gh 已经可用时不该再提示「未配置 token」——那会让人以为必须配 token：' + ghOk.slice(0, 300))
+
+  // gh 不可用 + 没配 token ⇒ 这才是真问题，必须报（反向断言，防止把提示一起改没）
+  const ghDown = textOf({ ...base, body: { ...base.body, gh: { ok: false } } })
+  assert.ok(ghDown.includes('gh CLI 不可用'), 'gh 挂了才是真问题：' + ghDown.slice(0, 300))
+})
+
 test('主理鱼面板：每行有「编辑」按钮（点开后可改间隔/过滤/时段/隔离）', () => {
   const { registrations, render } = loadClient()
   const desk = registrations.find((r) => r.opts.name === 'main' && r.opts.key === 'session-superagent')

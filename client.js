@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.123'
+    const CLIENT_VERSION = '2.0.124'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -4765,7 +4765,12 @@ window.__ModuleLoader__.load({
       if (body.gh && body.gh.ok === false && credentials.token === 'none') {
         problems.push({ key: 'gh', rank: 0, kind: 'gh', text: 'gh CLI 不可用，且没有配置 token —— 现在所有轮询都会失败。先跑 gh auth login，或在「设置 → 凭证」填一个 token。' })
       }
-      if (watchers.length > 0 && credentials.token === 'none') {
+      // 2026-12-12 issue 219：以前只要「没配 token」就列进「需要关注」，
+      // 而 gh CLI 登录态本来就是**默认且够用**的凭证来源（私有库一样能读）。
+      // 结果用户看到一句「未配置 token」就以为必须配 token —— 报告原话是
+      // 「若有 gh，应当优先用 gh」。gh 已经可用时这不是问题，不该出现在待处理列表里；
+      // 「可用面板 token 换成独立身份」这条说明留在「设置 → 凭证」里（那里本来就有）。
+      if (watchers.length > 0 && credentials.token === 'none' && !(body.gh && body.gh.ok === true)) {
         problems.push({ key: 'cred', rank: 7, kind: 'cred', text: '未配置 token，正在复用已登录的 gh CLI（可用 panel 填 token 换成独立凭据）' })
       }
 
