@@ -271,7 +271,13 @@ test('走投递路径（有内容要唤醒）时同样不判死：磁盘还在�
   assert.equal(entry.deferReason, 'session-on-disk', '要说明是「磁盘上还在、宿主里没有」这一档')
 })
 
-// ── 跨宿主版本：0.3.0-rc.1 换了持久化，会话目录里没有 session.v4.jsonl.zstd ──
+// ── 跨后端：SQLite 后端启用时，会话目录里没有 session.v4.jsonl.zstd ──
+//
+// ⚠ 精确一点（2026-12-15 更正）：0.3.0-rc.1 的**默认**后端仍是 jsonl，
+// 照样写 session.v4.jsonl.zstd（dsh-base 的 cordis.patch.yml:142 装的是
+// session-persistence-jsonl，sqlite 在五个 preset 里出现 0 次）。
+// SQLite 是**可选**后端 —— 这条用例模拟的是「有人启用它之后」的形态，
+// 不是「0.3 默认就长这样」。
 //
 // 用户 2026-12-14 的要求是「兼容当前版本到最新版本」，不是只兼容两个版本。
 // 所以这里不钉版本号，而是钉**判据本身对布局不敏感**：
@@ -282,7 +288,7 @@ test('走投递路径（有内容要唤醒）时同样不判死：磁盘还在�
 // 两代共同点是「每个会话一个目录、目录名就是 sessionId」（0.3 的 encodeSegment
 // 对 [A-Za-z0-9._-] 是恒等，而会话 id 全是这类字符）。判据因此落在**目录**上。
 
-test('0.3 布局：目录在、但没有 session.v4.jsonl.zstd（数据进了 sessions.sqlite）→ 仍算在磁盘上', async () => {
+test('SQLite 后端启用：目录在、但没有 session.v4.jsonl.zstd → 仍算在磁盘上（堵住可选后端的静默降级）', async () => {
   const sessionId = 'session-03-sqlite-layout'
   // 关键：故意不造 session.v4.jsonl.zstd，只留目录和别的文件
   const dir = join(home, 'sessions', 'group-03', sessionId)

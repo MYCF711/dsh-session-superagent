@@ -3,6 +3,58 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.127] - 2026-12-15
+
+### Fixed：更正 2.0.126 对 0.3 默认持久化后端的错误判断
+
+**代码不动，改的是事实陈述与理由。**
+
+#### 我错在哪
+
+2.0.126 里我写「宿主 0.3.0-rc.1 换掉了会话持久化」。这是错的。
+
+判断依据是：`dsh@0.3.0-rc.1` 的 dependencies 里有 `@deepseek-ai/dsh-session-persistence-sqlite`，
+且那个包内 `session.v4` 出现 0 次、落盘是 `<uuid>.jsonl.zst`。
+
+**漏掉的一步：依赖里有 ≠ 默认装配用它。** 我没有去查 preset 到底装了哪个后端。
+
+#### 实际事实（@Chsw-CC 指出，我独立复核）
+
+```
+@deepseek-ai/dsh-base@0.3.0-rc.1/cordis.patch.yml:142-143
+    - id: session-persistence-jsonl
+      name: '@deepseek-ai/dsh-session-persistence-jsonl'
+
+@deepseek-ai/dsh-web-app@0.3.0-rc.1/presets/*.patch.yml
+    chat / cordis / minimal / ptc / standard：session-persistence-sqlite 各出现 0 次
+```
+
+再核 jsonl 包本身：
+
+```js
+function generationLogFilename(version, compression) {
+  return `${sessionFormatLogFilename(version)}${compressionSuffix(compression)}`
+}
+// compressionSuffix → '.zstd'  ⇒  session.v4.jsonl.zstd
+```
+
+也就是说 **0.3 默认形态下 `session.v4.jsonl.zstd` 照样存在**，`sessionLogFile()` 本来就能命中 ——
+原来那条判据在默认路径上并没有坏。
+
+#### 那么 2.0.126 的改动还有没有价值
+
+**有，但理由要换。** SQLite 是 0.3 **可选**后端（是 `dsh` 的依赖、可配置启用，但不进任何 preset 默认装配）。
+一旦有人启用它，`session.v4.jsonl.zstd` 会消失，`sessionLogFile()` 永远返回 null，
+「没挂进内存但没删」的会话就会被判「已删除」。
+
+所以 `sessionDirOf()` 的价值是**堵住可选后端的静默降级**，不是修一条已经坏掉的默认路径。
+判据本身（目录在且非空）对两种后端都成立，不需要改；改的是注释与这两段说明。
+
+#### 教训
+
+见 `docs/kb/` 同类条目：「包在依赖里」和「被组装进运行时」是两件事，判宿主的默认行为要读它的装配清单
+（preset / `cordis.patch.yml`），不能只看 `dependencies`。
+
 ## [2.0.126] - 2026-12-14
 
 ### Added：兼容「当前版本到最新版本」的宿主区间（issue 220）
@@ -12,6 +64,10 @@
 所以这次不是按版本号写分支，而是**让判据对版本不敏感**，再把安装区间一次放开。
 
 #### ① 会话存活判据改成布局无关
+
+> ⚠ **本节的事实前提已于 2.0.127 更正**：0.3.0-rc.1 的**默认**持久化后端并没有换（仍是 jsonl，
+> 照样写 `session.v4.jsonl.zstd`）。SQLite 是**可选**后端；本条判据的价值是堵住「可选后端被启用后
+> 静默降级」，不是修默认路径。细节见 [2.0.127]。
 
 宿主 0.3.0-rc.1 换了会话持久化：新增 `@deepseek-ai/dsh-session-persistence-sqlite`，数据进
 `<DSH_HOME>/sessions.sqlite`，冷数据归档成 `<uuid>.jsonl.zst`。该包内 **`session.v4` 出现 0 次** ——
