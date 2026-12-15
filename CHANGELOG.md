@@ -3,6 +3,26 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [Unreleased]
+
+### Fixed：`session_create` 撞名时不再让整个插件回滚
+
+**症状**：profile 里同时装了 `dsh-session-dm` 时，主理鱼面板一直「读不到面板数据」（`/state` 404），
+插件市场日志里是 `tool "session_create" is already registered`。
+
+**根因**：`dsh-session-dm@0.5.1` 在 host plane 先注册了 `session_create`；本插件 2.0.114 起也注册同名工具。
+宿主对同一作用域的同名工具直接抛错，而这个异常发生在 16 条路由挂好之后 ——
+cordis 回滚整个插件，路由被 dispose，`state.server` 却还留着「16 条成功」，`watch_doctor` 因此假绿。
+
+**改法**：
+
+- 注册前探测首选名；被占用就改注册 `superagent_session_create`，两个名字都被占用则跳过注册，插件继续加载；
+- `/state` 与 `watch_doctor` 报出 `toolRegistration`，明确「建会话工具换了名字 / 没注册」；
+- 面板 404 文案不再只怪「旧版本代码」，先提示查插件市场的安装日志。
+
+**验证**：`test/session-create.test.mjs` 新增 6 条（含 get 看不到但 register 撞名的竞态、两个名字都被占、非重名错误必须上抛）；
+`test/route-resilience.test.mjs` 新增真机形态回归（apply 不抛、注册备用名、状态落盘、名字释放后覆盖告警）。
+
 ## [2.0.127] - 2026-12-15
 
 ### Fixed：更正 2.0.126 对 0.3 默认持久化后端的错误判断

@@ -59,6 +59,41 @@ test('某条路由重复时，整组换一个带序号的前缀重放（面板�
   rmSync(STATE_DIR, { recursive: true, force: true })
 })
 
+test('建会话工具撞名时只让位，不让整个插件激活回滚（2026-12-15 真机）', () => {
+  const names = []
+  const ctx = {
+    tools: {
+      get: (name) => (name === 'session_create' ? { name } : undefined),
+      register(tool) {
+        // 模拟 dsh-session-dm 已经占住这个名字：再注册同名必须抛，和宿主一致。
+        if (tool.name === 'session_create') throw new Error('tool "session_create" is already registered')
+        names.push(tool.name)
+      },
+    },
+    webServer: { register: () => () => {} },
+    agents: { get: () => null, currentInitiator: () => null },
+    get: () => null,
+    on() {},
+    effect: (fn) => fn(),
+  }
+
+  assert.doesNotThrow(() => apply(ctx), '撞名不能让 apply 抛出去')
+  assert.ok(names.includes('superagent_session_create'), '应该注册备用名：' + names.join(','))
+  assert.equal(names.includes('session_create'), false, '不能硬抢别人的名字')
+
+  const state = JSON.parse(readFileSync(join(STATE_DIR, 'watchers.json'), 'utf8'))
+  assert.equal(state.toolRegistration.alias, true, '状态里要记下让位，doctor 才能报')
+  assert.equal(state.toolRegistration.name, 'superagent_session_create')
+  assert.equal(state.toolRegistration.tool, 'session_create')
+
+  const registered = []
+  const cleanCtx = { ...ctx, tools: { register: (tool) => registered.push(tool.name) } }
+  apply(cleanCtx)
+  const after = JSON.parse(readFileSync(join(STATE_DIR, 'watchers.json'), 'utf8'))
+  assert.equal(after.toolRegistration.alias, false, '名字空出来后要覆盖上一次的告警')
+  assert.ok(registered.includes('session_create'))
+})
+
 test('同一个模块被 apply 两次时，会先摘掉上一次的路由（接管，而不是并存）', () => {
   const unregistered = []
   const made = []
