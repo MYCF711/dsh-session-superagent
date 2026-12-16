@@ -68,6 +68,25 @@ test('parseRepoSpec：GitLab 各种写法（前缀 / 自建 host / 协议 / 网�
   }
 })
 
+test('parseRepoSpec：GitLab 走 http 自建实例（前缀 + 协议 / http URL）', () => {
+  const httpLab = (repo, host) => ({ ok: true, provider: 'gitlab', repo, host, scheme: 'http', spec: 'gitlab:http://' + host + '/' + repo })
+  const cases = [
+    ['gitlab:http://10.190.128.13/ChinaUnicomBigData/aikingsguard/akg-gr', httpLab('ChinaUnicomBigData/aikingsguard/akg-gr', '10.190.128.13')],
+    ['gitlab:http://code.corp.example:8080/group/proj', httpLab('group/proj', 'code.corp.example:8080')],
+    ['http://10.190.128.13/ChinaUnicomBigData/aikingsguard/akg-gr', httpLab('ChinaUnicomBigData/aikingsguard/akg-gr', '10.190.128.13')],
+    ['http://10.190.128.13/group/proj/-/issues/3', httpLab('group/proj', '10.190.128.13')],
+  ]
+  const known = { gitlabHosts: ['10.190.128.13', 'code.corp.example:8080'] }
+  for (const [input, expected] of cases) {
+    // 裸 http URL 的 host 必须是已配凭证的实例（与 https 同规则：不靠猜）
+    assert.deepEqual(parseRepoSpec(input, known), expected, '写法：' + input)
+  }
+  // 没配过凭证的裸 http URL 不猜成 GitLab
+  assert.equal(parseRepoSpec('http://10.190.128.13/group/proj').ok, false)
+  // https 显式写出来时不带 scheme 键（与既有断言一致），spec 仍是 gitlab:host/repo
+  assert.deepEqual(parseRepoSpec('gitlab:https://gitlab.com/group/proj'), GITLAB('group/proj', 'gitlab.com'))
+})
+
 test('parseRepoSpec：GitLab 非法写法必须整条拒绝（不能猜成别的仓库）', () => {
   const bad = [
     '',

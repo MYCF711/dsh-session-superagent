@@ -3,6 +3,16 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.128] - 2026-12-16
+
+### Added：每条守可单独配置出口代理（HTTP / HTTPS / SOCKS5）
+
+- 「新增主理鱼」页面与行内编辑新增代理字段：代理模式（不使用 / HTTP / HTTPS / SOCKS5）、主机、端口、用户名、密码。
+- 代理是 per-watcher 的：`entry.proxy = { mode, host, port, username? }`，密码单独存 `secrets.proxyPasswords[watcherId]`，面板从不回显；留空保留旧密码，`clearPassword` 可清除，删除守时一并清掉。
+- 新增零依赖 `lib/proxy.js`：HTTP/HTTPS 代理（含 CONNECT）与 SOCKS5（RFC 1928/1929）客户端，导出 `normalizeProxyConfig` / `proxyEnv` / `proxySummary` / `createProxiedFetch` 等。
+- 该守的所有出站请求都走它的代理：GitHub `gh`（经 `HTTP(S)_PROXY`/`ALL_PROXY` 环境变量）、GitLab/Gitee REST、图片下载；未配置代理时行为与之前完全一致。
+- GitLab 目标支持 `http://` 自建实例：规格串 `gitlab:http://host/group/proj` 或 `http://host/...`，面板回显与规格保持一致。
+
 ## [2.0.127] - 2026-12-15
 
 ### Fixed：更正 2.0.126 对 0.3 默认持久化后端的错误判断
