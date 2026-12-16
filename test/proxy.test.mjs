@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
+import { tempDir } from './fixtures/tmpdir.mjs'
 import { join } from 'node:path'
 import {
   PROXY_MODES, normalizeProxyConfig, proxyUrl, proxyEnv, proxySummary, createProxiedFetch,
@@ -276,7 +276,7 @@ test('socks5 密码不对：明确报认证失败，消息不带密码', async (
 test('https 目标经 http 代理：CONNECT 隧道 + TLS 到目标', async (t) => {
   let dir
   try {
-    dir = mkdtempSync(join(tmpdir(), 'superagent-proxy-tls-'))
+    dir = tempDir('superagent-proxy-tls-')
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
       '-subj', '/CN=localhost', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
       { stdio: 'ignore' })
@@ -325,7 +325,6 @@ test('https 目标经 http 代理：CONNECT 隧道 + TLS 到目标', async (t) =
   } finally {
     await close(proxy)
     await close(httpsTarget)
-    rmSync(dir, { recursive: true, force: true })
   }
 })
 
