@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.127'
+    const CLIENT_VERSION = '2.0.128'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -1329,6 +1329,7 @@ window.__ModuleLoader__.load({
       activeHours: '', goal: '', ackLabel: '', onlyAssigned: false, onlyNewComments: false, allowAuthors: '',
       observe: false, isolated: false, workdir: '', batchLimit: '', maxWakesPerHour: '',
       sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '',
+      proxyMode: '', proxyHost: '', proxyPort: '', proxyUsername: '', proxyPassword: '', proxyClearPassword: false,
       priorityReopened: true, priorityComments: true, priorityLabels: true,
       priorityUnassigned: false, priorityStale: false,
       // 会话搜索（Issue 209）：纯前端过滤，不引入新 useState —— 复用 form 状态槽，
@@ -1358,7 +1359,9 @@ window.__ModuleLoader__.load({
       if (provider === 'gitlab') {
         const host = String((watcher && watcher.host) || 'gitlab.com').trim()
           .replace(/^https?:\/\//i, '').replace(/\/+$/, '')
-        return 'gitlab:' + host + '/' + repo
+        // 自建实例走 http 的守：/state 投影回 hostScheme: 'http'，这里把协议补回规格串。
+        const scheme = watcher && watcher.hostScheme === 'http' ? 'http://' : ''
+        return 'gitlab:' + scheme + host + '/' + repo
       }
       if (provider === 'gitee') return 'gitee:' + repo
       return repo
@@ -1401,6 +1404,12 @@ window.__ModuleLoader__.load({
       sessionMaxWakes: watcherNumberText(watcher.sessionMaxWakes),
       isolateKeepDays: watcherNumberText(watcher.isolateKeepDays),
       maxIsolated: watcherNumberText(watcher.maxIsolated),
+      proxyMode: (watcher.proxy && watcher.proxy.mode) || '',
+      proxyHost: (watcher.proxy && watcher.proxy.host) || '',
+      proxyPort: (watcher.proxy && watcher.proxy.port) || '',
+      proxyUsername: (watcher.proxy && watcher.proxy.username) || '',
+      proxyPassword: '',
+      proxyClearPassword: false,
       priorityReopened: (watcher.priority && watcher.priority.reopened) !== false,
       priorityComments: (watcher.priority && watcher.priority.comments) !== false,
       priorityLabels: (watcher.priority && watcher.priority.labels) !== false,
@@ -1438,6 +1447,18 @@ window.__ModuleLoader__.load({
       { key: 'onlyNewComments', label: '只看新评论', kind: 'switch', when: (value) => value.watchKind !== 'pr', hint: '只有 discussion 或 PR review 新评论才唤醒；push、改标签不唤醒。「评论优先」只调整排序，不过滤。' },
       { key: 'assignee', label: '只看指派给谁', kind: 'text', when: (value) => !!value.onlyAssigned, placeholder: 'GitHub 登录名，留空 = 只要有指派就行' },
       { key: 'observe', label: '仅观察', kind: 'switch', hint: '仅观察（只记录本会唤醒哪几条，不真唤醒）' },
+      { key: 'proxyMode', label: '代理', kind: 'segmented', options: [
+        { value: '', label: '不使用' },
+        { value: 'http', label: 'HTTP' },
+        { value: 'https', label: 'HTTPS' },
+        { value: 'socks5', label: 'SOCKS5' },
+      ], hint: '这一守访问 GitHub / Gitee / GitLab 时走的出口代理；只影响这一条守' },
+      { key: 'proxyHost', label: '代理主机', kind: 'text', when: (value) => !!value.proxyMode, placeholder: '127.0.0.1 或代理域名' },
+      { key: 'proxyPort', label: '代理端口', kind: 'number', when: (value) => !!value.proxyMode, min: 1, max: 65535, placeholder: '留空用默认端口（http 8080 / https 443 / socks5 1080）' },
+      { key: 'proxyUsername', label: '代理用户名', kind: 'text', when: (value) => !!value.proxyMode, placeholder: '可选' },
+      { key: 'proxyPassword', label: '代理密码', kind: 'text', secret: true, when: (value) => !!value.proxyMode, placeholder: '可选，留空 = 保留已保存的密码' },
+      { key: 'proxyClearPassword', label: '清除已保存的代理密码', kind: 'switch', advanced: true, when: (value) => !!value.proxyMode },
+
       // PR 守不做隔离执行：worktree 要建在本地仓库里，而 PR 在别人仓库，建出来的树没用。
       // 所以这四个控件在「对外发出的 PR」类型下整个不渲染（2026-11-13 review B7）。
       { key: 'isolated', label: '隔离执行', kind: 'switch', when: (value) => value.watchKind !== 'pr', hint: ISOLATED_HINT },
@@ -1689,7 +1710,7 @@ window.__ModuleLoader__.load({
         const control = spec.kind === 'hours'
           ? h(HoursField, common)
           : h(Input, {
-            type: spec.kind === 'number' ? 'number' : 'text',
+            type: spec.kind === 'number' ? 'number' : (spec.secret ? 'password' : 'text'),
             value: common.value,
             min: spec.min, max: spec.max, step: spec.kind === 'number' ? 1 : undefined,
             required: !!spec.required,
@@ -4197,6 +4218,12 @@ window.__ModuleLoader__.load({
           sessionMaxWakes: watcherNumberText(watcher.sessionMaxWakes),
           isolateKeepDays: watcherNumberText(watcher.isolateKeepDays),
           maxIsolated: watcherNumberText(watcher.maxIsolated),
+          proxyMode: (watcher.proxy && watcher.proxy.mode) || '',
+          proxyHost: (watcher.proxy && watcher.proxy.host) || '',
+          proxyPort: watcherNumberText(watcher.proxy && watcher.proxy.port),
+          proxyUsername: (watcher.proxy && watcher.proxy.username) || '',
+          proxyPassword: '',
+          proxyClearPassword: false,
           priorityReopened: (watcher.priority && watcher.priority.reopened) !== false,
           priorityComments: (watcher.priority && watcher.priority.comments) !== false,
           priorityLabels: (watcher.priority && watcher.priority.labels) !== false,
@@ -4344,6 +4371,15 @@ window.__ModuleLoader__.load({
               batchLimit: numberOrUndefined(draft.batchLimit),
               maxWakesPerHour: numberOrUndefined(draft.maxWakesPerHour),
               sessionMaxWakes: numberOrUndefined(draft.sessionMaxWakes),
+              // 代理整块发送：mode 为空 = 清除代理（服务端同时清掉保存的密码）。
+              proxy: !draft.proxyMode ? null : {
+                mode: draft.proxyMode,
+                host: String(draft.proxyHost ?? '').trim(),
+                port: numberOrUndefined(draft.proxyPort),
+                username: String(draft.proxyUsername ?? '').trim(),
+                ...(String(draft.proxyPassword ?? '') !== '' ? { password: String(draft.proxyPassword) } : {}),
+                ...(draft.proxyClearPassword ? { clearPassword: true } : {}),
+              },
             }
             // 控件名 → API 字段名：一个 filters/priority 子项被触碰时保留整块其它原值。
             const CONTROL_TO_FIELD = {
@@ -4358,6 +4394,12 @@ window.__ModuleLoader__.load({
               priorityLabels: "priority",
               priorityUnassigned: "priority",
               priorityStale: "priority",
+              proxyMode: "proxy",
+              proxyHost: "proxy",
+              proxyPort: "proxy",
+              proxyUsername: "proxy",
+              proxyPassword: "proxy",
+              proxyClearPassword: "proxy",
             }
             const wanted = new Set()
             for (const key of touchedRef.current) {
@@ -4442,6 +4484,15 @@ window.__ModuleLoader__.load({
             }
             for (const key of ['batchLimit', 'maxWakesPerHour', 'sessionMaxWakes', 'isolateKeepDays', 'maxIsolated']) {
               if (valueDirty(key)) payload[key] = numberOrUndefined(value[key])
+            }
+            if (['proxyMode', 'proxyHost', 'proxyPort', 'proxyUsername', 'proxyPassword'].some(valueDirty) && String(value.proxyMode ?? '')) {
+              payload.proxy = {
+                mode: value.proxyMode,
+                host: String(value.proxyHost ?? '').trim(),
+                port: numberOrUndefined(value.proxyPort),
+                username: String(value.proxyUsername ?? '').trim(),
+                ...(String(value.proxyPassword ?? '') !== '' ? { password: String(value.proxyPassword) } : {}),
+              }
             }
             return payload
           })()),

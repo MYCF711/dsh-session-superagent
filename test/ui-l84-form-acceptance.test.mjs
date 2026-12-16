@@ -86,6 +86,7 @@ function makeForm({ isolated = false } = {}) {
     assignee: '', allowAuthors: '', onlyAssigned: false, onlyNewComments: false, activeHours: '',
     isolated, workdir: '', observe: false, batchLimit: '', maxWakesPerHour: '',
     sessionMaxWakes: '', isolateKeepDays: '', maxIsolated: '', ackLabel: '',
+    proxyMode: '', proxyHost: '', proxyPort: '', proxyUsername: '', proxyPassword: '', proxyClearPassword: false,
     priorityReopened: true, priorityComments: true, priorityLabels: true,
     priorityUnassigned: false, priorityStale: false,
     createSessionSearch: '',
