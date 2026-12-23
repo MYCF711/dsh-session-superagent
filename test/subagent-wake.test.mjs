@@ -574,3 +574,48 @@ test('热成员 running 时也让路（busy），不往运行中的成员投递�
   assert.equal(calls.length, 0)
   assert.equal(followed, 0)
 })
+
+test('根的头也读不到时（可选 sqlite 布局）：借 sessionQuery 找到 lead 并恢复', async () => {
+  seedSubagent()
+  __test.resetSessionIndex() // lead 没有磁盘头
+  let leadLive = false
+  const resumed = []
+  const calls = []
+  __test.setSessionResumer((sid) => {
+    resumed.push(sid)
+    if (sid !== LEAD_SESSION) return null
+    leadLive = true
+    return { id: sid, status: 'idle', followup() {} }
+  })
+  const subagents = {
+    requireManager: () => ({
+      deliverPrompt: async (childId) => {
+        if (!leadLive) { const e = new Error('root not live'); e.code = 'CONTINUATION_UNAVAILABLE'; throw e }
+        calls.push(childId)
+        return 'msg-sqlite-root'
+      },
+    }),
+  }
+  const agents = { get: () => undefined, list: () => [], currentInitiator: () => ({ id: LEAD_SESSION }) }
+  const sessionQuery = {
+    observeSession: async (id) => {
+      if (id === LEAD_SESSION) return { header: { id }, [Symbol.dispose]() {} }
+      const facts = __test.sessionHeaderFacts(id)
+      if (facts) return { header: { id, origin: facts.origin || undefined, parentSession: facts.parentSession || undefined }, [Symbol.dispose]() {} }
+      throw new Error('not found')
+    },
+  }
+  const ctx = {
+    tools: { register() {} }, webServer: { register: () => () => {} }, effect: (fn) => fn(), inject: () => {}, on: () => {},
+    get: (name) => (name === 'agents' ? agents : (name === 'subagents' ? subagents : (name === 'sessionQuery' ? sessionQuery : null))),
+  }
+
+  try {
+    const result = await __test.deliverWake(ctx, SUBAGENT_SESSION, '正文')
+    assert.equal(result.ok, true, '找到根并恢复后应投递成功：' + JSON.stringify(result))
+    assert.deepEqual(resumed, [LEAD_SESSION], '必须经 sessionQuery 找到 lead 并恢复它')
+    assert.deepEqual(calls, [SUBAGENT_SESSION])
+  } finally {
+    __test.setSessionResumer(null)
+  }
+})

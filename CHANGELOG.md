@@ -45,9 +45,9 @@
 > （"This Session belongs to subagent routing, which never receives reminder delivery."）；
 > 我们让成员守经 `subagents` 投递，是因为「成员自己开的守要能叫醒成员」。
 
-验收：新增 `test/subagent-wake.test.mjs` 20 条（含头帧后 200KB 大日志、可选 sqlite 的 `sessionQuery` 兜底、
+验收：新增 `test/subagent-wake.test.mjs` 21 条（含头帧后 200KB 大日志、可选 sqlite 的 `sessionQuery` 兜底、
 路由报错兜底、lead 冷掉自动恢复、AbortError 超时、热成员让路、同尺寸同 mtime 缓存替换）；
-注入验证（`isSubagentTarget` 恒 `false`）后 14/20 变红；全量单测 1701/1701、
+注入验证（`isSubagentTarget` 恒 `false`）后 15/21 变红；全量单测 1702/1702、
 preflight `--fast --no-maintenance` 41 项全过。
 未验：真实重启宿主后的端到端投递；`observe:true` 的成员守仍不会唤醒成员（这是设计，不是缺陷）。
 

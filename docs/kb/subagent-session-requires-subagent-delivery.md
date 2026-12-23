@@ -15,8 +15,11 @@
 快照里只有 `8cf5242e…`（observe）的 `lastDeferred` 带着：
 
 ```
-自动恢复失败：session "8cf5242e-…" is owned by subagent routing, use subagent delivery for this child session
+自动恢复失败：session "8cf5242e-…" is owned by subagent routing
 ```
+
+（`details.reason = "use subagent delivery for this child session"` 只出现在宿主错误对象里，
+`lastDeferred` 里只有 message 部分。）
 
 即：成员守一旦真的要走投递就撞上这条拒绝；而 lead 的 4 条守照常叫醒 lead —— 表现就是每次都是 lead 在干活。
 
@@ -88,7 +91,7 @@ details.reason=`use subagent delivery for this child session`（`lastDeferred` �
   `findSubagentRootId()` / `deliverWakeSubagentSession()` / `deliverWake()`；
   `recoverOrDeferSession()` 对成员会话不再尝试 `sessionController`、也不判 missing；
   根冷掉时投递前先 `resolveAgent(lead)`；`wakeMerged` / `flushWakeQueue` / `sweepTrigger` 统一走 `deliverWake()`。
-- `test/subagent-wake.test.mjs` 20 条（头帧后 200KB 大日志、sqlite 的 `sessionQuery` 兜底、路由报错兜底、
+- `test/subagent-wake.test.mjs` 21 条（头帧后 200KB 大日志、sqlite 的 `sessionQuery` 兜底、路由报错兜底、
   lead 冷掉自动恢复、AbortError 超时、热成员让路、同尺寸同 mtime 缓存替换；注入验证：
-  把 `isSubagentTarget` 掐成恒 `false` 后 14/20 变红）。
+  把 `isSubagentTarget` 掐成恒 `false` 后 15/21 变红）。
 - 未验：真实重启后的真机端到端唤醒；0.3.0-rc.1 只做源码对照；`observe:true` 的成员守仍不会唤醒成员（设计如此）。
