@@ -34,8 +34,9 @@ magpie-monkeycode   sid d14c4b5f…  defer: session-on-disk   （自动恢复失
 - `wakeMerged` / `flushWakeQueue` 改调 `deliverWake()`，PR 与 issue 两条投递路径都会受益；
 - 投递失败按宿主错误码翻译成可操作文案（`NOT_RESUMABLE` / `UNAUTHORIZED` / `CONTINUATION_UNAVAILABLE` / 并发满 / 超时），水位不推进、下一轮重报。
 
-验收：新增 `test/subagent-wake.test.mjs` 9 条；注入验证（把 `isSubagentSession` 掐成 `false`）
-后 8/9 变红；全量单测 1690/1690、preflight `--fast --no-maintenance` 全部通过。
+验收：新增 `test/subagent-wake.test.mjs` 12 条（含头帧后 200KB 大日志、可选 sqlite 后端的 sessionQuery 兜底、
+宿主路由报错兜底）；注入验证（把 `isSubagentTarget` 掐成恒 `false`）后 8/12 变红；
+全量单测 1693/1693、preflight `--fast --no-maintenance` 41 项全过。
 
 
 ## [2.0.127] - 2026-12-15

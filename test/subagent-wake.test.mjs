@@ -294,3 +294,80 @@ test('反向：成员会话投递失败时水位不推进（下一轮还会重�
   assert.equal(entry.enabled, true, '投递失败不能自动停用守')
   assert.equal(Object.keys(entry.obs || {}).length, 0, '失败时 v2 水位不能被推进（否则这条事件就丢了）')
 })
+
+test('大日志（多帧、头帧之后还有 200KB）也能只读头部识别成员会话', () => {
+  const bigId = 'subagent-big-0001'
+  const dir = join(home, 'sessions', 'group-big', bigId)
+  mkdirSync(dir, { recursive: true })
+  const header = JSON.stringify({
+    type: 'session', version: 4, id: bigId, cwd: 'D:/work',
+    parentSession: LEAD_SESSION, origin: 'subagent', delegationDepth: 1,
+  }) + '\n'
+  writeFileSync(join(dir, 'session.v4.jsonl.zstd'), Buffer.concat([
+    zstdCompressSync(Buffer.from(header, 'utf8')),
+    zstdCompressSync(Buffer.from('x'.repeat(200 * 1024), 'utf8')),
+  ]))
+  __test.resetSessionIndex()
+
+  assert.equal(__test.isSubagentSession(bigId), true, '头帧之后有大段内容也不能影响会话头解析')
+  assert.equal(__test.sessionHeaderFacts(bigId).parentSession, LEAD_SESSION)
+  assert.equal(__test.sessionHeaderFacts('subagent-big-0001').origin, 'subagent')
+})
+
+test('会话头读不到时借宿主 sessionQuery 判断成员会话（可选 sqlite 后端场景）', async () => {
+  // 磁盘上没有可读的 session.v4.jsonl.zstd（模拟可选 sqlite 后端 / 非默认布局）
+  const sqliteId = 'sqlite-subagent-0001'
+  __test.resetSessionIndex()
+  assert.equal(__test.sessionHeaderFacts(sqliteId), null, '前提：磁盘头读不到')
+
+  const calls = []
+  const subagents = fakeSubagents(calls)
+  const agents = { get: () => undefined, list: () => [], currentInitiator: () => ({ id: LEAD_SESSION }) }
+  const sessionQuery = {
+    observeSession: async (id) => {
+      if (id !== sqliteId) throw new Error('not found')
+      return { header: { id, origin: 'subagent', parentSession: LEAD_SESSION }, [Symbol.dispose]() {} }
+    },
+  }
+  const ctx = {
+    tools: { register() {} }, webServer: { register: () => () => {} }, effect: (fn) => fn(), inject: () => {}, on: () => {},
+    get: (name) => (name === 'agents' ? agents : (name === 'subagents' ? subagents : (name === 'sessionQuery' ? sessionQuery : null))),
+  }
+
+  assert.equal(await __test.isSubagentTarget(ctx, sqliteId), true, 'sessionQuery 的 header 同样能识别成员会话')
+  const delivered = await __test.deliverWake(ctx, sqliteId, '正文')
+  assert.equal(delivered.ok, true, JSON.stringify(delivered))
+  assert.equal(delivered.via, 'subagents.deliverPrompt')
+  assert.equal(calls[0].childId, sqliteId)
+})
+
+test('反向：sessionController 报「owned by subagent routing」时也转走 subagents 投递（头部读不到也能救）', async () => {
+  // 没有磁盘头（sessionHeaderFacts 为 null），但宿主恢复时明确报出子代理路由错误
+  const sessionId = 'routing-error-subagent-0001'
+  __test.resetSessionIndex()
+  __test.setSessionExistsOnDisk(() => true)
+  const calls = []
+  const subagents = fakeSubagents(calls)
+  const agents = { get: () => undefined, list: () => [], currentInitiator: () => ({ id: LEAD_SESSION }) }
+  const ctx = {
+    tools: { register() {} }, webServer: { register: () => () => {} }, effect: (fn) => fn(), inject: () => {}, on: () => {},
+    get: (name) => (name === 'agents' ? agents : (name === 'subagents' ? subagents : null)),
+  }
+  __test.setSessionResumer(() => {
+    const e = new Error('session "' + sessionId + '" is owned by subagent routing')
+    e.code = 'session/agent-busy'
+    throw e
+  })
+  try {
+    const entry = makeEntry('o/r#routing-error', { sessionId })
+    // 直接把 presence 造出来，避免 sessionPresence 依赖真实 session log
+    const recovered = await __test.pollWithItems(ctx, entry, 60000, parsed([freshItem(21)]), null, { ghRun: ghStub })
+    void recovered
+    for (let i = 0; i < 100 && calls.length === 0; i += 1) await wait(10)
+    assert.equal(calls.length, 1, '路由错误本身就说明是成员会话，应转走 subagents 投递')
+    assert.equal(calls[0].childId, sessionId)
+  } finally {
+    __test.setSessionExistsOnDisk(null)
+    __test.setSessionResumer(null)
+  }
+})

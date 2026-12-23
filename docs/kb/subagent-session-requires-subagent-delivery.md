@@ -64,5 +64,6 @@ function apiSessionSubagentOwnershipError(sessionId) {
 - 2.0.128：`lib/index.js` 新增 `sessionHeaderFacts()` / `isSubagentSession()` /
   `deliverWakeSubagentSession()` / `deliverWake()`；`recoverOrDeferSession()` 对成员会话不再
   尝试 `sessionController`、也不判 missing；`wakeMerged` / `flushWakeQueue` 统一走 `deliverWake()`。
-- `test/subagent-wake.test.mjs` 9 条（含注射验证：把 `isSubagentSession` 掐成 `false` 后 8/9 变红）。
+- `test/subagent-wake.test.mjs` 12 条（含头帧后 200KB 大日志、可选 sqlite 后端的 sessionQuery 兜底、
+  宿主路由报错兜底；注入验证：把 `isSubagentTarget` 掐成恒 `false` 后 8/12 变红）。
 - 未验：真实重启后的真机端到端唤醒；本文所有宿主行号来自解包 asar 的 0.2.2-rc.2 与 0.3.0-rc.1。
