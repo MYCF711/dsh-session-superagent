@@ -3,6 +3,41 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.128] - 2026-12-23
+
+### Fixed：绑在成员（子代理）会话上的守永远唤不醒 —— 改走宿主 subagents 投递
+
+用户问「为什么是你在做，而不是开启了主理鱼的成员在自己独自处理？」。查状态文件是 14 条守里
+9 条 enabled，其中 5 条绑在成员会话上：
+
+```
+magpie-monkeycode   sid d14c4b5f…  defer: session-on-disk   （自动恢复失败：… is owned by subagent routing）
+```
+
+而绑在 lead 会话上的 4 条守正常唤醒 —— 所以每次都是 lead 在干活。
+
+根因有两层，都在「恢复 / 投递」路径上：
+
+1. 成员会话在 `agents.get/list` 里查不到（冷掉的子代理会话不在宿主内存里）；
+2. 退化到 `sessionController.resolveAgent()` 时，宿主对 `origin:"subagent"` 的会话一律拒绝：
+   `session/agent-busy: session "..." is owned by subagent routing,
+   use subagent delivery for this child session`
+   （0.2.2-rc.2 与 0.3.0-rc.1 同形）—— 于是永远停在 `session-on-disk`，不进 `wake()`。
+
+修法：
+
+- 新增 `sessionHeaderFacts()` / `isSubagentSession()`：只解会话日志第一帧读 `origin` / `parentSession`（按 mtime+size 缓存）；
+- `recoverOrDeferSession()`：成员会话不再尝试 `sessionController`，也不再判 `missing`；没有 `subagents` 服务时如实 defer 并写明缺的是哪条通道；
+- 新增 `deliverWake()`：普通会话照旧走 `wake()`（`followup`），成员会话走宿主 `subagents` 服务：
+  优先 `requireManager().deliverPrompt(childId, content, {source, signal, delivery:'queue'})`，
+  拿不到 manager 时退到 Remote 面 `prompt()`；`source.kind` 仍为 `superagent-wake`（不装成用户提问）；
+- `wakeMerged` / `flushWakeQueue` 改调 `deliverWake()`，PR 与 issue 两条投递路径都会受益；
+- 投递失败按宿主错误码翻译成可操作文案（`NOT_RESUMABLE` / `UNAUTHORIZED` / `CONTINUATION_UNAVAILABLE` / 并发满 / 超时），水位不推进、下一轮重报。
+
+验收：新增 `test/subagent-wake.test.mjs` 9 条；注入验证（把 `isSubagentSession` 掐成 `false`）
+后 8/9 变红；全量单测 1690/1690、preflight `--fast --no-maintenance` 全部通过。
+
+
 ## [2.0.127] - 2026-12-15
 
 ### Fixed：更正 2.0.126 对 0.3 默认持久化后端的错误判断

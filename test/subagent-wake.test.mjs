@@ -1,0 +1,296 @@
+// 子代理（成员）会话的唤醒：宿主对 `origin:"subagent"` 的会话只认 `subagents` 投递。
+//
+// ## 现场（2026-12-23，用户问「为什么是你在做，而不是开启了主理鱼的成员在自己独自处理？」）
+//
+// 真机状态文件里 14 条守中 9 条 enabled；其中 5 条绑在**成员会话**（子代理）上：
+//
+// ```
+// magpie-monkeycode   sid d14c4b5f…  defer: session-on-disk
+//   lastDeferred: …自动恢复失败：session "…" is owned by subagent routing
+// ```
+//
+// 而绑在 lead 会话（session-9e779b10）上的 4 条守正常唤醒 —— 所以每次都是 lead 在干活。
+//
+// ## 根因
+//
+// 旧代码只认两条路：内存里的 `agents.get/list` 与 `sessionController.resolveAgent()`。
+// 可宿主（`@deepseek-ai/dsh-api-session-controller/lib/index.js:136-138`）对子代理会话
+// 一律拒绝通用恢复：
+//
+// ```
+// new RemoteError("session/agent-busy",
+//   `session "${sessionId}" is owned by subagent routing`,
+//   { reason: "use subagent delivery for this child session" })
+// ```
+//
+// 于是成员会话上的守永远停在 `session-on-disk`（「自动恢复失败」），永远不会唤醒成员。
+//
+// ## 修法
+//
+// `deliverWake()` 先看会话头 `origin`；是 `subagent` 就走宿主 `subagents` 服务的投递面
+// （`requireManager().deliverPrompt(...)`，拿不到 manager 时退到 Remote 面 `prompt(...)`），
+// 由宿主把冷掉的成员会话恢复回 lead 根下并投递。
+//
+// ## 用例与反向验证
+//
+// - 正例：成员会话 → 走 `subagents.deliverPrompt`，正文/来源/渠道与普通 wake 同形；
+// - 反向（注入验证）：把 `subagents` 服务从 ctx 拿掉，必须退回 defer 且写明真实原因；
+// - 回归：普通会话仍走 `wake()`（agent.followup），不能碰 subagents 服务。
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { zstdCompressSync } from 'node:zlib'
+
+import { tempDir } from './fixtures/tmpdir.mjs'
+
+process.env.DSH_SUPERAGENT_STATE = tempDir('zhuli-subagent-wake-')
+process.env.DSH_SUPERAGENT_NO_POLL = '1'
+process.env.DSH_SUPERAGENT_OFFLINE = '1'
+process.env.DSH_SUPERAGENT_WAKE_WINDOW_MS = '5'
+
+const home = tempDir('zhuli-subagent-wake-home-')
+process.env.DSH_HOME = home
+
+const { __test } = await import('../lib/index.js')
+const { DEFAULT_ACK_LABEL } = await import('../lib/watch.js')
+
+const LEAD_SESSION = 'session-lead-0001'
+const SUBAGENT_SESSION = 'd14c4b5f-54b7-419c-a09d-9d512a489ab7'
+
+/** 造一条会话日志：第一行是会话头（宿主真实形态），后面可再跟一条标题。 */
+function seedSession(sessionId, header, title = null, group = 'group-s') {
+  const dir = join(home, 'sessions', group, sessionId)
+  mkdirSync(dir, { recursive: true })
+  const lines = [JSON.stringify(header)]
+  if (title) lines.push(JSON.stringify({ type: 'session/title', data: { title } }))
+  writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(lines.join('\n') + '\n', 'utf8')))
+  return dir
+}
+
+function seedSubagent(sessionId = SUBAGENT_SESSION, parent = LEAD_SESSION) {
+  return seedSession(sessionId, {
+    type: 'session', version: 4, id: sessionId, cwd: 'D:/work',
+    parentSession: parent, origin: 'subagent', delegationDepth: 1,
+  }, '你负责处理 magpie-monkeycode 的 PR')
+}
+
+function seedNormal(sessionId) {
+  return seedSession(sessionId, { type: 'session', version: 4, id: sessionId, cwd: 'D:/work' }, '普通会话')
+}
+
+/** pollWithItems 收的是 HTTP 形状的 parsed，不是裸数组。 */
+const parsed = (items) => ({ status: 200, etag: null, body: JSON.stringify(items) })
+const freshItem = (number = 11) => ({
+  number, title: 'x', user: { login: 'a' }, updated_at: '2026-12-23T00:00:00Z', html_url: 'u', state: 'open',
+})
+const ghStub = async () => ({ code: 0, stdout: '{}', stderr: '' })
+
+function makeEntry(id, over = {}) {
+  const entry = {
+    id, repo: 'o/r', provider: 'github', sessionId: SUBAGENT_SESSION,
+    intervalSec: 60, enabled: true, observe: false, ackLabel: DEFAULT_ACK_LABEL, batchLimit: 5,
+    wakeTimes: [], history: [],
+    filters: { labels: [], ignoreLabels: [], skipBots: false, skipDrafts: false, skipClosed: false },
+    watermarkVersion: 2, round: 1, obs: {},
+    ...over,
+  }
+  const state = __test.readState()
+  state.watchers = state.watchers || {}
+  state.watchers[entry.id] = entry
+  __test.writeState(state)
+  return entry
+}
+
+function makeCtx({ agent = undefined, subagents = null } = {}) {
+  const agents = { get: () => agent, list: () => (agent ? [agent] : []), currentInitiator: () => agent || { id: LEAD_SESSION } }
+  return {
+    tools: { register() {} },
+    webServer: { register: () => () => {} },
+    effect: (fn) => fn(),
+    inject: () => {},
+    on: () => {},
+    get: (name) => {
+      if (name === 'agents') return agents
+      if (name === 'subagents') return subagents
+      return null
+    },
+  }
+}
+const fakeSubagents = (calls, { manager = true } = {}) => {
+  const record = (childId, content, options) => {
+    calls.push({ childId, content, options })
+    return 'msg-1'
+  }
+  if (!manager) {
+    return {
+      prompt: async (request, signal) => { calls.push({ prompt: request, signal }); return { messageId: 'msg-prompt' } },
+    }
+  }
+  return {
+    requireManager: () => ({ deliverPrompt: async (childId, content, options) => record(childId, content, options) }),
+  }
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test.beforeEach(() => {
+  __test.resetSessionIndex()
+})
+
+test('会话头能区分成员会话与普通会话（只认 origin:"subagent"）', () => {
+  seedSubagent()
+  seedNormal('session-normal-0002')
+  __test.resetSessionIndex()
+
+  assert.equal(__test.isSubagentSession(SUBAGENT_SESSION), true, '成员会话必须被识别出来')
+  assert.equal(__test.isSubagentSession('session-normal-0002'), false, '普通会话不能被误判成成员')
+  assert.equal(__test.isSubagentSession('session-not-there'), false, '没有日志就是 null，不能猜')
+
+  const facts = __test.sessionHeaderFacts(SUBAGENT_SESSION)
+  assert.equal(facts.origin, 'subagent')
+  assert.equal(facts.parentSession, LEAD_SESSION, 'parentSession 也要读出来，便于诊断')
+})
+
+test('deliverWake：成员会话走 subagents.deliverPrompt（正文/来源/渠道与普通 wake 同形）', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const calls = []
+  const ctx = makeCtx({ subagents: fakeSubagents(calls) })
+
+  const result = await __test.deliverWake(ctx, SUBAGENT_SESSION, '【主理鱼】o/r 有 1 条新动态', null, 'github')
+
+  assert.equal(result.ok, true, '投递必须成功，实际：' + JSON.stringify(result))
+  assert.equal(result.via, 'subagents.deliverPrompt', '必须走宿主 subagents 投递面')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].childId, SUBAGENT_SESSION)
+  assert.equal(calls[0].content[0].text, '【主理鱼】o/r 有 1 条新动态')
+  assert.equal(calls[0].options.delivery, 'queue', 'queue = 普通唤醒的 followup 语义，不打断在跑回合')
+  assert.equal(calls[0].options.source.kind, 'superagent-wake',
+    '机器注入的 source kind 必须保持（不能装成 user 提问）')
+  assert.equal(calls[0].options.source.channel, 'github', '渠道事实也要带上')
+  assert.ok(calls[0].options.signal, '必须传取消信号')
+})
+
+test('deliverWake：拿不到 manager 时退到 Remote 面 subagents.prompt', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const calls = []
+  const ctx = makeCtx({ subagents: fakeSubagents(calls, { manager: false }) })
+
+  const result = await __test.deliverWake(ctx, SUBAGENT_SESSION, '正文', null, 'github')
+
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.via, 'subagents.prompt')
+  assert.equal(result.messageId, 'msg-prompt')
+  assert.equal(calls[0].prompt.childSessionId, SUBAGENT_SESSION)
+  assert.equal(calls[0].prompt.delivery, 'queue')
+  assert.ok(calls[0].prompt.requestId, 'requestId 必须带上')
+})
+
+test('deliverWake：投递失败要如实说原因（NOT_RESUMABLE / CONTINUATION_UNAVAILABLE）', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const failure = (code, message) => ({
+    requireManager: () => ({ deliverPrompt: async () => { const e = new Error(message); e.code = code; throw e } }),
+  })
+  const ctxA = makeCtx({ subagents: failure('NOT_RESUMABLE', 'cannot resume') })
+  const notResumable = await __test.deliverWake(ctxA, SUBAGENT_SESSION, '正文')
+  assert.equal(notResumable.ok, false)
+  assert.ok(notResumable.reason.includes('不能续跑'), 'NOT_RESUMABLE 要说清不能续跑：' + notResumable.reason)
+
+  const ctxB = makeCtx({ subagents: failure('CONTINUATION_UNAVAILABLE', 'root not live') })
+  const rootGone = await __test.deliverWake(ctxB, SUBAGENT_SESSION, '正文')
+  assert.equal(rootGone.ok, false)
+  assert.ok(rootGone.reason.includes('根会话'), '根会话不在要说清 lead：' + rootGone.reason)
+  assert.ok(rootGone.reason.includes('下一轮'), '要给出「下一轮会再试」的下一步：' + rootGone.reason)
+})
+
+test('反向：目标父会话有子任务在跑时，成员唤醒也要让路（busy）', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const calls = []
+  const ctx = makeCtx({ subagents: fakeSubagents(calls) })
+  const result = await __test.deliverWake(ctx, SUBAGENT_SESSION, '正文', { known: true, running: 2 })
+  assert.equal(result.ok, false)
+  assert.equal(result.busy, true)
+  assert.equal(calls.length, 0, '子任务在跑时不能投递')
+})
+
+test('回归：普通会话仍走 wake()（agent.followup），不碰 subagents 服务', async () => {
+  seedNormal('session-normal-0003')
+  __test.resetSessionIndex()
+  let followed = 0
+  const agent = { id: 'session-normal-0003', status: 'idle', followup: () => { followed += 1 } }
+  const calls = []
+  const ctx = makeCtx({ agent, subagents: fakeSubagents(calls) })
+
+  const result = await __test.deliverWake(ctx, 'session-normal-0003', '正文')
+
+  assert.equal(result.ok, true)
+  assert.equal(result.via, 'followup')
+  assert.equal(followed, 1, '普通会话必须仍然走 followup')
+  assert.equal(calls.length, 0, '普通会话不能误走 subagents 投递')
+})
+
+test('反向：subagents 服务拿不到时，成员会话必须 defer 且写明真实原因（不能静默）', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const entry = makeEntry('o/r#subagent-no-service', { sessionId: SUBAGENT_SESSION })
+
+  await __test.pollWithItems(makeCtx({ subagents: null }), entry, 60000, parsed([freshItem()]), null, { ghRun: ghStub })
+
+  assert.equal(entry.deferReason, 'session-on-disk', '拿不到 subagents 服务时只能 defer')
+  const text = String(entry.lastDeferred || '')
+  assert.ok(text.includes('子代理'), '文案必须点明这是成员会话：' + text)
+  assert.ok(text.includes('subagents'), '要指出缺的是哪条通道：' + text)
+  assert.ok(text.includes('重载'), '要给出可操作动作：' + text)
+  assert.equal(entry.enabled, true, '不能因此自动停用')
+})
+
+test('端到端正例：成员会话上的守有新动态 → 走 subagents 把唤醒送进成员，不再卡 session-on-disk', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const entry = makeEntry('o/r#subagent-e2e', { sessionId: SUBAGENT_SESSION })
+  const calls = []
+  const ctx = makeCtx({ subagents: fakeSubagents(calls) })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([freshItem()]), null, { ghRun: ghStub })
+
+  // 唤醒走 wakeMerged 的合并窗口（5ms），再等结算落盘
+  for (let i = 0; i < 100 && calls.length === 0; i += 1) await wait(10)
+  assert.equal(calls.length, 1, '这一轮就必须把唤醒投进成员会话 —— 旧代码在这里是 0 次投递 + 永久 session-on-disk')
+  assert.equal(calls[0].childId, SUBAGENT_SESSION)
+  assert.ok(calls[0].content[0].text.includes('o/r'), '正文要带仓库名')
+
+  await wait(50)
+  assert.equal(entry.deferReason, null, '投递成功后不该留下 defer 原因，实际：' + String(entry.deferReason))
+  assert.ok(entry.lastWake && !String(entry.lastWake).startsWith('failed:'), '必须记账「已唤醒」，实际：' + String(entry.lastWake))
+  assert.equal(entry.enabled, true)
+  const kinds = (entry.events || []).map((e) => e.kind)
+  const lastHistory = (entry.history || []).at(-1)
+  assert.equal(lastHistory && lastHistory.ok, true, 'history 最后一条必须是成功唤醒，实际：' + JSON.stringify(lastHistory))
+  assert.ok(kinds.includes('wake') || kinds.includes('baseline'),
+    '事件里必须有 wake（或首次同步 baseline），实际：' + JSON.stringify(kinds))
+})
+
+test('反向：成员会话投递失败时水位不推进（下一轮还会重报，不会丢事件）', async () => {
+  seedSubagent()
+  __test.resetSessionIndex()
+  const entry = makeEntry('o/r#subagent-fail', { sessionId: SUBAGENT_SESSION })
+  const subagents = {
+    requireManager: () => ({ deliverPrompt: async () => { const e = new Error('root not live'); e.code = 'CONTINUATION_UNAVAILABLE'; throw e } }),
+  }
+  const ctx = makeCtx({ subagents })
+
+  await __test.pollWithItems(ctx, entry, 60000, parsed([freshItem(12)]), null, { ghRun: ghStub })
+  await wait(80)
+
+  assert.ok(String(entry.lastWake || '').startsWith('failed:'),
+    '投递失败必须记成 failed，不能当成已唤醒，实际：' + String(entry.lastWake))
+  const lastHistory = (entry.history || []).at(-1)
+  assert.equal(lastHistory && lastHistory.ok, false, 'history 最后一条必须是失败：' + JSON.stringify(lastHistory))
+  assert.ok(String(entry.lastError || '').includes('根会话'),
+    '失败原因要如实落盘（lastError）：' + String(entry.lastError))
+  assert.equal(entry.enabled, true, '投递失败不能自动停用守')
+  assert.equal(Object.keys(entry.obs || {}).length, 0, '失败时 v2 水位不能被推进（否则这条事件就丢了）')
+})
