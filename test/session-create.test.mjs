@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import {
   sessionIdForRepo, planCreateSession, interpretCreateResult,
   missingServiceReason, createSessionCreator, DEFAULT_CREATE_PRESET,
+  registerCreateSessionTool, CREATE_TOOL_NAME, CREATE_TOOL_ALIAS,
 } from '../lib/rooms/session-create.js'
 
 test('sessionIdForRepo：同样的仓库名得到同样的 id（可复现、可手填）', () => {
@@ -159,4 +160,80 @@ test('missingServiceReason：空链返回空串，不产生半句话', () => {
   assert.equal(missingServiceReason([]), '')
   assert.equal(missingServiceReason(null), '')
   assert.match(missingServiceReason(['a', 'b']), /a \/ b/)
+})
+
+// 2026-12-15 真机事故：`dsh-session-dm@0.5.1` 先注册了 `session_create`，
+// 本插件后加载，`ctx.tools.register` 抛 "already registered" →
+// cordis 回滚整个插件（连已挂好的 16 条路由一起没）。这组用例钉住「撞名只让位、不炸插件」。
+
+function fakeTools({ taken = [], failWith = {} } = {}) {
+  const registered = []
+  return {
+    registered,
+    get(name) { return taken.includes(name) ? { name } : undefined },
+    register(tool) {
+      if (failWith[tool.name]) throw new Error(failWith[tool.name])
+      if (registered.some((item) => item.name === tool.name)) {
+        throw new Error('tool "' + tool.name + '" is already registered')
+      }
+      registered.push(tool)
+    },
+  }
+}
+
+test('registerCreateSessionTool：原名可用时行为不变（注册原名、不回调）', () => {
+  const tools = fakeTools()
+  const reports = []
+  const plan = registerCreateSessionTool(tools, (name) => ({ name }), (r) => reports.push(r))
+  assert.deepEqual(plan, { name: CREATE_TOOL_NAME, alias: false, skipped: false })
+  assert.deepEqual(tools.registered.map((tool) => tool.name), [CREATE_TOOL_NAME])
+  assert.equal(reports.length, 0, '正常安装不该产生撞名告警')
+})
+
+test('registerCreateSessionTool：原名被占时改注册备用名，并把原因报出来', () => {
+  const tools = fakeTools({ taken: [CREATE_TOOL_NAME] })
+  const reports = []
+  const plan = registerCreateSessionTool(tools, (name) => ({ name }), (r) => reports.push(r))
+  assert.deepEqual(plan, { name: CREATE_TOOL_ALIAS, alias: true, skipped: false })
+  assert.deepEqual(tools.registered.map((tool) => tool.name), [CREATE_TOOL_ALIAS])
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].name, CREATE_TOOL_ALIAS)
+})
+
+test('registerCreateSessionTool：get 看不到但 register 仍撞名（竞态）也要让位', () => {
+  const tools = fakeTools({ failWith: { [CREATE_TOOL_NAME]: 'tool "' + CREATE_TOOL_NAME + '" is already registered' } })
+  const reports = []
+  const plan = registerCreateSessionTool(tools, (name) => ({ name }), (r) => reports.push(r))
+  assert.equal(plan.name, CREATE_TOOL_ALIAS)
+  assert.equal(plan.skipped, false)
+  assert.deepEqual(tools.registered.map((tool) => tool.name), [CREATE_TOOL_ALIAS])
+  assert.equal(reports.length, 1)
+})
+
+test('registerCreateSessionTool：两个名字都被占就跳过，绝不让插件回滚', () => {
+  const tools = fakeTools({ taken: [CREATE_TOOL_NAME, CREATE_TOOL_ALIAS] })
+  const reports = []
+  const plan = registerCreateSessionTool(tools, (name) => ({ name }), (r) => reports.push(r))
+  assert.equal(plan.skipped, true)
+  assert.equal(plan.name, null, '跳过时不能谎报一个已注册的名字')
+  assert.equal(tools.registered.length, 0, '两个名字都占着就不注册，但也不能抛')
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].skipped, true)
+})
+
+test('registerCreateSessionTool：非重名错误必须原样抛出，不能被当成撞名吞掉', () => {
+  const tools = fakeTools({ failWith: { [CREATE_TOOL_NAME]: 'schema invalid: parameters' } })
+  assert.throws(() => registerCreateSessionTool(tools, (name) => ({ name })), /schema invalid/)
+})
+
+// 维护者补充（PR #228 采纳时）：旧宿主没有 tools.get / get 会抛时，不能被误判成「名字被占」。
+test('registerCreateSessionTool：get 抛 TOOL_REGISTRY_UNAVAILABLE 时仍注册原名', () => {
+  const registered = []
+  const tools = {
+    get() { throw new Error('TOOL_REGISTRY_UNAVAILABLE') },
+    register(tool) { registered.push(tool.name) },
+  }
+  const plan = registerCreateSessionTool(tools, (name) => ({ name }))
+  assert.deepEqual(plan, { name: CREATE_TOOL_NAME, alias: false, skipped: false })
+  assert.deepEqual(registered, [CREATE_TOOL_NAME])
 })
