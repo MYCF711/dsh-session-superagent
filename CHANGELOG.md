@@ -3,6 +3,16 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [Unreleased]
+
+### Added：适配 DSH 0.4（0.4.0-alpha.1）
+
+- `engines.dsh` 追加 `|| >=0.4.0-alpha.1 <0.5.0-0`（保留 0.2 / 0.3 两段）：0.4 线 alpha 落在旧上界之外会被宿主安装闸跳过，且必须单独成段——单段 `>=0.2.2-rc.1 <0.5.0-0` 在默认 semver 模式下不接纳 `0.4.0-alpha.1`（预发布只有在比较子与它 core tuple 相同时才被默认模式接纳）。
+- `watch_doctor` 的「宿主版本」一栏改为读与 `engines.dsh` 相同的声明范围并按 `||` 分段逐段比较（此前硬编码 `>=0.2.2-rc.1 <0.3.0-0`，0.3 / 0.4 宿主会被误判「超出声明范围」）。
+- 测试：`test/dsh-engines.test.mjs` 覆盖 0.4 线的接纳 / 拒绝边界（`0.4.0-0`、`0.4.0-alpha.0`、`0.5.0-0` 等）；`test/hub-preset.test.mjs` 新增宿主版本判定用例（`0.4.0-alpha.1` / `0.3.5` 在内、`0.5.0` 超出）并修正「不能编造版本号」断言对声明范围自带版本号的误伤。
+- 核对：本插件不调用 0.4 移除或改名的 `agentCarrier`、`Workspace.path`、`agent/request-error`、`ctx.on/once` 选项、`JobRegistry.detach()`、旧 `remote.*` / `connection.authentication` 服务键；`workspaceRegistry.create` 与 `sessionController.create` 的签名在 0.4.0-alpha.1 未变。
+
+
 ## [2.0.130] - 2026-12-23
 
 ### Fixed：两组独立盲审后的 6 项小修（404 文案同步 / 撞名判据收紧 / 工具数门禁 / 弱断言）
