@@ -177,11 +177,12 @@ test('建会话工具两个名字都被占时，apply 不抛且其余工具仍�
     effect: (fn) => fn(),
   }
   assert.doesNotThrow(() => apply(ctx), '两个名字都被占不能把整个插件带崩')
-  assert.ok(names.length >= 10, '其余工具应该照常注册：' + names.length)
+  assert.equal(names.length, 15, '其余工具应该照常注册（16-1=15）：' + names.length)
   assert.equal(names.includes('session_create'), false)
   assert.equal(names.includes('superagent_session_create'), false)
   const state = JSON.parse(readFileSync(join(STATE_DIR, 'watchers.json'), 'utf8'))
   assert.equal(state.toolRegistration.skipped, true)
   assert.equal(state.toolRegistration.name, null)
+  assert.equal(state.toolRegistration.alias, false, '跳过时没有注册任何别名，不能把 alias 报成 true')
   assert.match(String(state.toolRegistration.reason || ''), /都已被其他插件注册/)
 })

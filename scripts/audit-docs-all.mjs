@@ -24,7 +24,11 @@ const code = [
 
 // 放过全部工具名：原来只抓 watch_*，于是 hub_route / hub_inbox / sat_presets / github / repo_here
 // 的文档漂移永远不被发现（双盲契约组 M1：实际 15 个工具只覆盖 10 个，门禁还打印「都对得上」）。
-const tools = new Set([...code.matchAll(/name: '((?:watch|hub|sat)_[a-z_]+|github|repo_here)'/g)].map((m) => m[1]))
+const tools = new Set([...code.matchAll(/name: '((?:watch|hub|sat)_[a-z_]+|github|repo_here|session_create)'/g)].map((m) => m[1]))
+// 建会话工具是 `defineTool({ name: toolName })` 动态注册（名字来自 CREATE_TOOL_NAME 常量），
+// 源码里没有字面量 `name: 'session_create'`，上面的正则抓不到；这里按常量补上，
+// 否则「实际 15」会把 docs 里正确的 16 误报成漂移（盲审 B 组 D4）。
+if (/\bCREATE_TOOL_NAME\b/.test(code)) tools.add('session_create')
 // 路由名里有 /（gates/models 等），原来的 [a-z-]+ 会漏掉那 3 条 —— 实际 16 条只抓到 13 条。
 const routes = new Set([...code.matchAll(/path: '(\/session-superagent\/[a-z/-]+)'/g)].map((m) => m[1]))
 

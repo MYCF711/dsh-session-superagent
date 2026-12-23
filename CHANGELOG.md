@@ -3,6 +3,31 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.130] - 2026-12-23
+
+### Fixed：两组独立盲审后的 6 项小修（404 文案同步 / 撞名判据收紧 / 工具数门禁 / 弱断言）
+
+2.0.129 发布后由两组互不知情的审查员独立复核：A 组（核心黑盒）结论 **通过**（核心声明成立；低危备注 F1/F2），
+B 组结论 **通过（发布一致性 + 状态语义）**，但 **不通过（UI/文档验收 2 项非阻塞）**。本轮处理其中可当轮闭环的项：
+
+- `docs/kb/humanize-errors.md` 的 404 行同步为 `client.js` 新文案（B 组 D1）；
+- `registerCreateSessionTool()` 的重名判据从 `/already registered|duplicate/i` 收紧为
+  `/already registered|\bduplicate\s+(?:tool|name|registration)\b/i`：schema 报错里的
+  `duplicate property "repo" in parameters schema` 不再被误当撞名吞掉（A 组 F1；新增 1 条测试）；
+- 两个名字都被占时 `plan.alias = false`：没有真的注册别名，不能把 `alias` 报成 true（A 组 F2）；
+- `scripts/audit-docs-all.mjs` 的工具计数补上动态注册的 `session_create` —— 该工具以 `name: toolName`
+  注册，源码里没有字面量 `name: 'session_create'`，门禁一直按 15 个算，掩盖了文档的 15 vs 16 漂移；
+  当前状态文档同步为 16 个工具（`MAINTENANCE.md` / `docs/01-架构.md` / `AGENTS.md`）（B 组 D4）；
+- `lib/index.js:5788` 的注释改为如实：面板当前不消费 `toolRegistration`，只有 `/state` 与 `watch_doctor` 使用（B 组 D3）；
+- 双占测试断言从 `names.length >= 10` 收紧为 `names.length === 15`（B 组 D6）；
+- `v2.0.129` 的 Release 正文补上实测验证记录，使 CHANGELOG 的「见本版发布记录」有实际指向（B 组 D5）。
+
+本版不改变 2.0.129 的行为、状态字段与工具/路由接口；只有判据收紧、文档与门禁修正。
+**未验 / 未处理**：真实同时安装 `dsh-session-dm@0.5.1` 的 profile 端到端重启；真实 WebView 404 文案；其它 15 个工具撞名
+仍可能在 16 条路由挂好后抛错并回滚（既有结构风险，B 组 D7，未在本版处理）；`client.js` 文案改动没有双主题截图
+（404 文案不在静态预览覆盖范围内，B 组 D2，仍为流程缺口）。
+
+
 ## [2.0.129] - 2026-12-23
 
 ### Fixed：`session_create` 撞名时不再回滚整个插件（采纳 PR #228，@Chsw-CC）

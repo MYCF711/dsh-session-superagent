@@ -44,7 +44,7 @@ UI 模组采用**选择性官方强复刻**：只对齐会话级需要的 Ticket
 
 | 你在做什么 | 必读（按顺序） | 做完的判据 |
 |---|---|---|
-| **刚接手**，只知道有这么一个插件 | [README](./README.md) → [MAINTENANCE](./MAINTENANCE.md) | 能说清「15 个工具各干什么」「服务端改动要重启才生效」 |
+| **刚接手**，只知道有这么一个插件 | [README](./README.md) → [MAINTENANCE](./MAINTENANCE.md) | 能说清「16 个工具各干什么」「服务端改动要重启才生效」 |
 | **查现状 / 交接** | [MAINTENANCE](./MAINTENANCE.md) 的「二、当前状态」 | `git status` + `node --test` 复跑，数字与本文件对得上 |
 | **改轮询 / 唤醒 / 水位逻辑** | [docs/01-架构.md](./docs/01-架构.md) → `lib/watch.js` → [docs/回归清单.md](./docs/回归清单.md) | `node --test` 全绿 + **至少加一条反向用例** |
 | **改 Ticket / Thread / Executor / Outbox** | [设计-模块化房间.md](./docs/设计-模块化房间.md) → `lib/rooms/modular-runtime.js` → `lib/rooms/modular-outbox-host.js` | 20 房边界 PASS + worker/inline/ack/恢复测试通过 |
