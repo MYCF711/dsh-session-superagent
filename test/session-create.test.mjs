@@ -226,6 +226,13 @@ test('registerCreateSessionTool：非重名错误必须原样抛出，不能被�
   assert.throws(() => registerCreateSessionTool(tools, (name) => ({ name })), /schema invalid/)
 })
 
+// 盲审 A 组 F1：裸 /duplicate/ 会把 schema 里的 "duplicate property" 当撞名吞掉，改判据后必须上抛。
+test('registerCreateSessionTool：schema 报错里带 duplicate 也要原样抛出', () => {
+  const tools = fakeTools({ failWith: { [CREATE_TOOL_NAME]: 'duplicate property "repo" in parameters schema' } })
+  assert.throws(() => registerCreateSessionTool(tools, (name) => ({ name })), /duplicate property/)
+  assert.deepEqual(tools.registered, [], '不能改注册别名把 schema 错误藏起来')
+})
+
 // 维护者补充（PR #228 采纳时）：旧宿主没有 tools.get / get 会抛时，不能被误判成「名字被占」。
 test('registerCreateSessionTool：get 抛 TOOL_REGISTRY_UNAVAILABLE 时仍注册原名', () => {
   const registered = []
