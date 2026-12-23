@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     }
 
     // 客户端版本探针：每次模块加载写一次，用来确认浏览器里跑的是哪一版
-    const CLIENT_VERSION = '2.0.127'
+    const CLIENT_VERSION = '2.0.128'
 
     // 会话级导航使用官方 root/session slot。服务是可选的：老宿主没有它们时，
     // 全局页仍可用，头部入口明确禁用，Dock 保留旧操作列表；不能用猜来的路由代替真实服务。
@@ -3895,6 +3895,8 @@ window.__ModuleLoader__.load({
         'cap-session': '撞会话上限',
         'cap-watcher': '撞单守上限',
         busy: '会话忙',
+        // 投递失败不再混进「等待中」的 busy（2.0.128，双盲 A 组 L1）：独立原因码。
+        'wake-failed': '唤醒失败',
         // 会话数据在磁盘上还在、只是没挂进宿主（宿主重启 / 窗口没打开）。
         // 与「会话已不在」必须分开：那是错误的事实陈述，会让人以为会话被删了。
         'session-on-disk': '会话没挂在宿主里（数据还在）',

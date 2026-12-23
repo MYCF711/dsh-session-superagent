@@ -3,6 +3,55 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.128] - 2026-12-23
+
+### Fixed：绑在成员（子代理）会话上的守唤不醒 —— 改走宿主 subagents 投递
+
+用户问「为什么是你在做，而不是开启了主理鱼的成员在自己独自处理？」。
+
+真机状态（2026-12-23 19:11 的 `watchers.json`）：13 条守、9 条 enabled；其中 5 条 enabled 绑在成员会话上，
+另 4 条绑在 lead 会话（`session-9e779b10-…`）上且正常唤醒。成员守里 3 条 `observe:true`
+（只记账、不会唤醒成员），2 条非 observe：`d14c4b5f…`（issue）与 `66f9f3bf…`（PR）。
+快照里 `8cf5242e…`（observe）的 `lastDeferred` 带着：
+`自动恢复失败：session "…" is owned by subagent routing` —— 成员守一旦真的要走投递就是这条错，
+而 lead 的 4 条照常叫醒 lead。
+
+根因（两层）：
+
+1. 成员会话冷掉后不在 `agents.get/list`；
+2. 退回 `sessionController.resolveAgent()` 时，宿主对 `origin:"subagent"` 的会话固定拒绝：
+   code=`session/agent-busy`、message=`session "..." is owned by subagent routing`、
+   details.reason=`use subagent delivery for this child session`
+   （0.2.2-rc.2 的 `dsh-api-session-controller/lib/index.js:136-138`；0.3.0-rc.1 在 `:132-134`，代码同形）。
+
+修法：
+
+- `sessionHeaderFacts()` / `isSubagentSession()`：`openSync+readSync` 只读会话日志开头 64KB 找第一帧，
+  读 `origin` / `parentSession`（按 mtime+size+ino+ctime 缓存）—— 真机 lead 日志 62MB，不能整读；
+- `isSubagentTarget()`：磁盘头读不到时（可选 sqlite 后端等）借 `sessionQuery.observeSession().header.origin` 兜底；
+  `recoverOrDeferSession` 对宿主的「owned by subagent routing」错误同样识别为成员会话；
+- `recoverOrDeferSession()`：成员会话不再尝试 `sessionController`、也不判 missing；没有 `subagents` 服务时如实 defer；
+- `deliverWake()`：普通会话照旧 `wake()`（`followup`）；成员会话走宿主 `subagents`：
+  优先 `requireManager().deliverPrompt(childId, content, {source, signal, delivery:'queue'})`，
+  拿不到 manager 时退到 Remote 面 `prompt()`（该退路宿主会把 source 写成 `kind:'user'`）；
+  manager 路径 source 保持 `{kind:'superagent-wake', channel, repo, cause}`；
+- 根（lead）冷掉时宿主不会自动恢复它：投递前若根不在 `agents` 里，先用 `sessionController.resolveAgent(root)`
+  挂回来再投递；失败文案写明「已尝试恢复 lead 会话」与真实原因；
+- 成员 running 时同样让路（`decideWake` 用真实 status）；超时 / AbortError 落中文超时文案；
+  投递失败记 `deferReason='wake-failed'`（不再混进 busy），水位不推进、下一轮重报；
+- `wakeMerged` / `flushWakeQueue` / `sweepTrigger` 统一走 `deliverWake()`。
+
+> 这是本插件的主动产品选择：官方 `dsh-schedule` 对 `delegationDepth>0` 的会话直接拒绝定时投递
+> （"This Session belongs to subagent routing, which never receives reminder delivery."）；
+> 我们让成员守经 `subagents` 投递，是因为「成员自己开的守要能叫醒成员」。
+
+验收：新增 `test/subagent-wake.test.mjs` 21 条（含头帧后 200KB 大日志、可选 sqlite 的 `sessionQuery` 兜底、
+路由报错兜底、lead 冷掉自动恢复、AbortError 超时、热成员让路、同尺寸同 mtime 缓存替换）；
+注入验证（`isSubagentTarget` 恒 `false`）后 15/21 变红；全量单测 1702/1702、
+preflight `--fast --no-maintenance` 41 项全过。
+未验：真实重启宿主后的端到端投递；`observe:true` 的成员守仍不会唤醒成员（这是设计，不是缺陷）。
+
+
 ## [2.0.127] - 2026-12-15
 
 ### Fixed：更正 2.0.126 对 0.3 默认持久化后端的错误判断
