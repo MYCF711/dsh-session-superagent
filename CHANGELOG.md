@@ -13,6 +13,7 @@
 - 核对：本插件不调用 0.4 移除或改名的 `agentCarrier`、`Workspace.path`、`agent/request-error`、`ctx.on/once` 选项、`JobRegistry.detach()`、旧 `remote.*` / `connection.authentication` 服务键；`workspaceRegistry.create` 与 `sessionController.create` 的签名在 0.4.0-alpha.1 未变。
 
 **维护者采纳（2026-12-24）**：PR #234 基于 `7badce2`（2.0.130），合并后按 UPDATING.md 升为 **2.0.131**；原提交 `c7166b3` 保留在历史中，CHANGELOG 署名 @Chsw-CC。本版不改变工具/路由/状态字段，只扩宿主版本声明与 watch_doctor 的版本判定。
+采纳时按独立盲审 A 组修正两处判定：① watch_doctor 的声明范围改为直接读 `package.json` 的 `engines.dsh`（原 PR 在 lib 里另抄一份，注释称被测试钉住，实际没有）；② 复刻 semver 默认模式的 prerelease 门槛并支持 `+build` 与数字段预发布比较 —— `0.3.5-rc.1` / `0.4.1-rc.1` 不再被误报「在范围」，`0.4.0-alpha.1+build.1` 可解析；测试补入这些边界并断言 doctor 报出的范围与 package.json 完全一致。
 验证：`DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1712/1712**（首跑并行负载下 `subagent-wake` 头缓存用例偶发失败 1 次，单跑 21/21、整轮复跑 1712/1712，属既有 flake，与本 PR 无关）；`preflight --fast --no-maintenance` → 41 项全过（先 `sync-profile --repair`）；`audit-docs-all` 16 工具 / 16 路由一致；`ui-audit` 11/11；`check-docs` PASS；PR CI Node 22/24 pass。
 **未验**：作者自述的 DSH 0.4.0-alpha.1 安装闸只在其本机验证，本轮未在 0.4.0-alpha.1 宿主上安装/重启实测；0.4 其它 API 变更仅按作者清单核对，未逐项真机验证。本机运行宿主是 0.2.2-rc.2（非 0.4），0.4 线兼容性仍以 PR CI 与 semver 测试为证。
 

@@ -530,7 +530,9 @@ test('watch_doctor：宿主版本读不到时要明说，不能编造版本号',
   assert.ok(line.includes('读不到'), '读不到时要明说：' + line)
   assert.ok(line.includes('>=0.2.2-rc.1'), '要给出声明的兼容范围供人判断：' + line)
   // 反向：不能出现任何具体的伪版本号（声明范围自身带的版本号不算）
-  const declared = '>=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0'
+  const pkgRange = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).engines.dsh
+  assert.ok(line.includes(pkgRange), '要报出与 package.json 完全相同的声明范围（单一来源）：' + line)
+  const declared = pkgRange
   assert.equal(/\d+\.\d+\.\d+/.test(line.replace(declared, '')), false,
     '不能编造宿主版本号：' + line)
 })
@@ -542,7 +544,15 @@ test('watch_doctor：宿主版本按声明范围判定（0.4 线在内，0.5.0 �
   const { tempDir } = await import('./fixtures/tmpdir.mjs')
   for (const [version, label] of [
     ['0.4.0-alpha.1', '在声明范围'],
+    ['0.4.0-rc.1', '在声明范围'],
+    ['0.4.0-alpha.1+build.1', '在声明范围'],
     ['0.3.5', '在声明范围'],
+    ['0.2.2-rc.1', '在声明范围'],
+    ['0.3.0-rc.1', '在声明范围'],
+    ['0.4.0-alpha.0', '超出声明范围'],
+    ['0.3.5-rc.1', '超出声明范围'],
+    ['0.4.1-rc.1', '超出声明范围'],
+    ['0.5.0-0', '超出声明范围'],
     ['0.5.0', '超出声明范围'],
   ]) {
     process.env.DSH_SUPERAGENT_STATE = tempDir('ver2-')
