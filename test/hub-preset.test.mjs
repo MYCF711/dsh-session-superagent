@@ -529,9 +529,53 @@ test('watch_doctor：宿主版本读不到时要明说，不能编造版本号',
   assert.ok(line, '必须报告宿主版本档位：' + out.slice(0, 200))
   assert.ok(line.includes('读不到'), '读不到时要明说：' + line)
   assert.ok(line.includes('>=0.2.2-rc.1'), '要给出声明的兼容范围供人判断：' + line)
-  // 反向：不能出现任何具体的伪版本号
-  assert.equal(/\d+\.\d+\.\d+/.test(line.replace('0.2.2-rc.1', '').replace('0.3.0', '')), false,
+  // 反向：不能出现任何具体的伪版本号（声明范围自身带的版本号不算）
+  const pkgRange = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).engines.dsh
+  assert.ok(line.includes(pkgRange), '要报出与 package.json 完全相同的声明范围（单一来源）：' + line)
+  const declared = pkgRange
+  assert.equal(/\d+\.\d+\.\d+/.test(line.replace(declared, '')), false,
     '不能编造宿主版本号：' + line)
+})
+
+// watch_doctor 的宿主版本判定按 package.json 声明的分段范围逐段 [lo, hi) 比较：
+// 0.4 线（0.4.0-alpha.1 起）在范围内，0.5.0 越界。0.4.0-alpha.1 在默认 semver 模式下
+// 也只有在范围里写了 core=0.4.0 的那一段才会被接纳（与 test/dsh-engines.test.mjs 同一个坑）。
+test('watch_doctor：宿主版本按声明范围判定（0.4 线在内，0.5.0 报超出）', async () => {
+  const { tempDir } = await import('./fixtures/tmpdir.mjs')
+  for (const [version, label] of [
+    ['0.4.0-alpha.1', '在声明范围'],
+    ['0.4.0-rc.1', '在声明范围'],
+    ['0.4.0-alpha.1+build.1', '在声明范围'],
+    ['0.3.5', '在声明范围'],
+    ['0.2.2-rc.1', '在声明范围'],
+    ['0.3.0-rc.1', '在声明范围'],
+    ['0.4.0-alpha.0', '超出声明范围'],
+    ['0.3.5-rc.1', '超出声明范围'],
+    ['0.4.1-rc.1', '超出声明范围'],
+    ['0.5.0-0', '超出声明范围'],
+    ['0.5.0', '超出声明范围'],
+  ]) {
+    process.env.DSH_SUPERAGENT_STATE = tempDir('ver2-')
+    process.env.DSH_SUPERAGENT_NO_POLL = '1'
+    process.env.DSH_SUPERAGENT_NO_PATCH_PRESETS = '1'
+    process.env.DSH_SUPERAGENT_OFFLINE = '1'
+    const mod = await import('../lib/index.js?ver2=' + version + '-' + Date.now())
+    const bag = []
+    mod.apply({
+      tools: { register: (t) => bag.push(t) },
+      webServer: { register: () => () => {} },
+      get: (n) => (n === 'profileContext'
+        ? { version }
+        : (n === 'agents' ? { currentInitiator: () => ({ id: 'h' }), get: (i) => ({ id: i, status: 'idle' }) } : null)),
+      effect: (f) => f(), inject: () => {}, on() {},
+    })
+    const doctor = bag.find((t) => t.name === 'watch_doctor')
+    assert.ok(doctor, 'watch_doctor 必须注册')
+    const out = String(await doctor.execute({}))
+    const line = out.split('\n').find((l) => l.includes('宿主版本：' + version))
+    assert.ok(line, '要报出宿主版本：' + out.slice(0, 200))
+    assert.ok(line.includes(label), `${version} 应判定为「${label}」：${line}`)
+  }
 })
 // ── sat_presets 真正能列出预设了（主线②落地）────────────────────────
 // 2.0.69 时只能诚实说「拿不到」。2.0.75 找到了真正可枚举的来源：
