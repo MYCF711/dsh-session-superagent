@@ -10,6 +10,11 @@
 //   npx dsh-session-superagent            # = check
 //   npx dsh-session-superagent check      # 同上
 //   npx dsh-session-superagent check --port 65466
+//   npx dsh-session-superagent check --port 65466 --token <DSH 启动 URL 里的 token>
+//
+// DSH 0.3 起插件路由默认要求鉴权：不带 token 直接探测 /session-superagent/state
+// 会拿到 401。--token 会先按 DSH 的入口 URL 换一次 Cookie，再带 Cookie 探测；
+// 已有 Cookie 的场景可以直接用 --cookie 传整段。
 //
 // 退出码：0 = 一切正常；1 = 有问题（详情会打印出来）。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -20,7 +25,10 @@ import { fileURLToPath } from 'node:url'
 // 这个文件在 bin/ 里，包根是上一层
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
-const portArg = args.includes('--port') ? args[args.indexOf('--port') + 1] : null
+const argValue = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
+const portArg = argValue('--port')
+const tokenArg = argValue('--token')
+const cookieArg = argValue('--cookie')
 
 const lines = []
 let bad = 0
@@ -74,11 +82,39 @@ if (!existsSync(stateDir)) {
 
 // ③ 宿主端口（可选探测：连不上不算失败 —— 插件可能没装进任何 profile）
 const port = Number(portArg || process.env.DSH_PORT || 65466)
+
+/**
+ * 换到能访问 DSH 插件路由的 Cookie。
+ *
+ * DSH 0.3 起插件路由默认 `auth: required`，裸 fetch 会 401。这里不绕鉴权：
+ * 用用户自己的启动 token 走 DSH 的正常入口换 Cookie，和浏览器是同一条路。
+ */
+const resolveCookie = async () => {
+  if (cookieArg) return String(cookieArg)
+  if (!tokenArg) return null
+  const res = await fetch('http://127.0.0.1:' + port + '/?token=' + encodeURIComponent(tokenArg), {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(2500),
+  })
+  const getSetCookie = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
+  const cookies = getSetCookie.map((value) => String(value).split(';', 1)[0]).filter(Boolean)
+  return cookies.length > 0 ? cookies.join('; ') : null
+}
+
 const probe = async () => {
   try {
-    const res = await fetch('http://127.0.0.1:' + port + '/session-superagent/state', { signal: AbortSignal.timeout(2500) })
+    const cookie = await resolveCookie()
+    const res = await fetch('http://127.0.0.1:' + port + '/session-superagent/state', {
+      signal: AbortSignal.timeout(2500),
+      ...(cookie ? { headers: { cookie } } : {}),
+    })
     if (res.status === 404) {
       warn('宿主在 ' + port + ' 上，但没挂这个插件 —— 装进 profile 了吗？（dsh plugin --profile <p> add dsh-session-superagent）')
+      return
+    }
+    if (res.status === 401) {
+      fail('宿主要求鉴权（HTTP 401，' + port + '）—— DSH 0.3+ 的插件路由默认需要登录；'
+        + '把 DSH 启动 URL 里的 token 用 `--token <token>` 传进来重试（或整段 Cookie 用 `--cookie`）')
       return
     }
     if (!res.ok) {

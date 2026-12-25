@@ -3,6 +3,18 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [Unreleased]
+
+### Fixed：`dsh-zhuli check` 在 DSH 0.3+ 上被 401 拦掉
+
+- DSH 0.3 起插件路由默认要求登录，`check` 裸探 `/session-superagent/state` 会拿到 401，
+  旧文案还会把它报成「插件装上了但报错」。新增 `--token <DSH 启动 URL 里的 token>`：
+  先按 DSH 的正常入口换一次 Cookie，再带 Cookie 探测；已有 Cookie 可用 `--cookie` 直传。
+  裸探测收到 401 时改为明确提示用 `--token`，不再误导。
+- 回归用例：`test/check-auth.test.mjs` 覆盖「token 换 Cookie 后读到状态」与「裸探测 401 提示」。
+- 真机核对：DSH Desktop `0.4.0-alpha.1`（端口 5459）上 `--token` 后 5 项 OK、0 提醒。
+
+
 ## [2.0.131] - 2026-12-24
 
 ### Added：适配 DSH 0.4（0.4.0-alpha.1）（采纳 PR #234，@Chsw-CC）
