@@ -76,3 +76,33 @@ test('check 裸探测 401：提示用 --token，而不是报成插件坏了', as
   assert.match(res.stdout, /HTTP 401/)
   assert.match(res.stdout, /--token/)
 })
+
+// 维护者补充（盲审 A 组 2.0.132）：无效端口会把 token 带进 fetch 的 error.message 打到 stdout；
+// 错 token 与裸 401 也要区分；--cookie、等号形式、缺值/同时给两个参数都要有确定行为。
+test('check 边界：无效端口不泄露 token、错 token 提示区分、--cookie 与等号形式', async (t) => {
+  const { server, port } = await startHost()
+  t.after(() => { server.close() })
+  const secret = 'SECRET-TOKEN-123'
+  const badPort = await runCheck(['--port', 'abc', '--token', secret])
+  assert.equal(badPort.status, 1, badPort.stdout + badPort.stderr)
+  assert.match(badPort.stdout, /端口不合法/)
+  assert.doesNotMatch(badPort.stdout + badPort.stderr, new RegExp(secret), 'token 不能出现在输出里')
+
+  const missing = await runCheck(['--token'])
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr)
+  assert.match(missing.stdout, /缺少值/)
+
+  const eq = await runCheck(['--port=' + String(port), '--token=good-token'])
+  assert.equal(eq.status, 0, eq.stdout + eq.stderr)
+
+  const wrong = await runCheck(['--port', String(port), '--token', 'wrong-token'])
+  assert.equal(wrong.status, 1, wrong.stdout + wrong.stderr)
+  assert.match(wrong.stdout, /入口没有换到 Cookie|token 可能无效/)
+
+  const cookie = await runCheck(['--port', String(port), '--cookie', 'dsh-auth-test=ok'])
+  assert.equal(cookie.status, 0, cookie.stdout + cookie.stderr)
+
+  const both = await runCheck(['--port', String(port), '--token', 'good-token', '--cookie', 'dsh-auth-test=ok'])
+  assert.equal(both.status, 1, both.stdout + both.stderr)
+  assert.match(both.stdout, /只能给一个/)
+})

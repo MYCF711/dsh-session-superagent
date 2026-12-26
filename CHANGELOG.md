@@ -15,8 +15,9 @@
 - 真机核对：作者在 DSH Desktop `0.4.0-alpha.1`（端口 5459）上 `--token` 后 5 项 OK、0 提醒。
 
 **维护者采纳（2026-12-26）**：PR #236 基于 `e2d4f4d`（2.0.131），采纳后按 UPDATING.md 升为 **2.0.132**；原提交 `0c751e5` 保留，只追加版本/文档收口；CHANGELOG 署名 @ki11a-Conton。
-本地独立复核：`test/check-auth.test.mjs` 2/2；全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1714/1714**；`preflight --fast --no-maintenance` → 41 项全过（先 `sync-profile --repair`）；`audit-readme-tests` 1714/1714；`ui-audit` 11/11。只改 `bin/check.mjs` 与测试，不动工具/路由/状态字段/`client.js`，不需重启宿主。
-**未验**：真实 DSH 0.4 宿主上的 `--token` 探测只由作者验证（本机宿主为 0.2.2-rc.2，无法复验）；`--cookie` 直传未单独测；`--token` / `--cookie` 走命令行参数，会出现在本机进程列表里（与 DSH 启动 URL 同源，使用后注意关闭终端）。
+独立盲审 A 组发现并已修：① `--port`/`DSH_PORT` 非法时，fetch 报错会把入口 URL 里的 token 打到 stdout；改为先校验端口/参数，错误只输出固定原因码、不打印原始 `error.message`。② 已传 `--token` 但入口没换到 Cookie 的 401 现在提示「token 可能无效或已过期」，与裸 401 区分。③ 探测改 `redirect: 'manual'`，识别 3xx 登录重定向与 200 非 JSON 登录页，不再误报「没挂插件 / 连不上」。④ 不支持等号形式、缺值会被当成下一项、`--token` 与 `--cookie` 同时给静默优先：现支持 `--flag=value`，缺值/两者同给直接报用法错误。
+本地独立复核：`test/check-auth.test.mjs` 2/2 + 维护者边界用例 1 条（无效端口不泄露 token、错 token 提示、缺值、`--flag=value`、`--cookie`、同时给两参数）；全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1715/1715**；`preflight --fast --no-maintenance` → 41 项全过（先 `sync-profile --repair`）；`audit-readme-tests` 1715/1715；`ui-audit` 11/11。只改 `bin/check.mjs` 与测试，不动工具/路由/状态字段/`client.js`，不需重启宿主。
+**未验**：真实 DSH 0.4 宿主上的 `--token` 探测只由作者验证（本机宿主为 0.2.2-rc.2，无法复验）；`--cookie` 直传只用假宿主测过，真实宿主未验；`--token` / `--cookie` 走命令行参数，会出现在本机进程列表里（与 DSH 启动 URL 同源，使用后注意关闭终端）。
 
 
 ## [2.0.131] - 2026-12-24
