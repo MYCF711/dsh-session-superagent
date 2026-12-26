@@ -3,16 +3,20 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
-## [Unreleased]
+## [2.0.132] - 2026-12-26
 
-### Fixed：`dsh-zhuli check` 在 DSH 0.3+ 上被 401 拦掉
+### Fixed：`dsh-zhuli check` 在 DSH 0.3+ 上被 401 拦掉（采纳 PR #236，@ki11a-Conton）
 
 - DSH 0.3 起插件路由默认要求登录，`check` 裸探 `/session-superagent/state` 会拿到 401，
   旧文案还会把它报成「插件装上了但报错」。新增 `--token <DSH 启动 URL 里的 token>`：
   先按 DSH 的正常入口换一次 Cookie，再带 Cookie 探测；已有 Cookie 可用 `--cookie` 直传。
   裸探测收到 401 时改为明确提示用 `--token`，不再误导。
 - 回归用例：`test/check-auth.test.mjs` 覆盖「token 换 Cookie 后读到状态」与「裸探测 401 提示」。
-- 真机核对：DSH Desktop `0.4.0-alpha.1`（端口 5459）上 `--token` 后 5 项 OK、0 提醒。
+- 真机核对：作者在 DSH Desktop `0.4.0-alpha.1`（端口 5459）上 `--token` 后 5 项 OK、0 提醒。
+
+**维护者采纳（2026-12-26）**：PR #236 基于 `e2d4f4d`（2.0.131），采纳后按 UPDATING.md 升为 **2.0.132**；原提交 `0c751e5` 保留，只追加版本/文档收口；CHANGELOG 署名 @ki11a-Conton。
+本地独立复核：`test/check-auth.test.mjs` 2/2；全量 `DSH_SUPERAGENT_OFFLINE=1 node scripts/test.mjs` → **1714/1714**；`preflight --fast --no-maintenance` → 41 项全过（先 `sync-profile --repair`）；`audit-readme-tests` 1714/1714；`ui-audit` 11/11。只改 `bin/check.mjs` 与测试，不动工具/路由/状态字段/`client.js`，不需重启宿主。
+**未验**：真实 DSH 0.4 宿主上的 `--token` 探测只由作者验证（本机宿主为 0.2.2-rc.2，无法复验）；`--cookie` 直传未单独测；`--token` / `--cookie` 走命令行参数，会出现在本机进程列表里（与 DSH 启动 URL 同源，使用后注意关闭终端）。
 
 
 ## [2.0.131] - 2026-12-24
