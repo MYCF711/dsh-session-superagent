@@ -191,6 +191,21 @@ test('isAllowedImageUrl：非 GitHub 域 / http / 伪装域一律拒绝（防 SS
   assert.equal(isAllowedImageUrl('https://github.com:443/user-attachments/assets/x'), true)
 })
 
+test('isAllowedImageUrl：恶意连字符主机名必须线性拒绝（ReDoS，2026-12-26 外部报告）', () => {
+  // 原正则的 `(?:[.-][a-z0-9-]+)*` 对 ``--`` 串有指数级切分；28 个 `--` 在本机旧实现上约 10–16 秒（随负载波动）。
+  const attack = 'https://github-production-user-asset-a.s3' + '--'.repeat(28) + '!/a.png'
+  const start = performance.now()
+  assert.equal(isAllowedImageUrl(attack), false)
+  const elapsed = performance.now() - start
+  assert.ok(elapsed < 1000, '恶意主机名的拒绝耗时 ' + elapsed.toFixed(0) + 'ms，疑似 ReDoS 回退')
+  // 修复不应改变允许的 host 集合：点分标签与 s3-<region> 都仍认。
+  for (const url of [
+    'https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.png',
+    'https://github-production-user-asset-6210df.s3.us-east-1.amazonaws.com/1/a.png',
+    'https://github-production-user-asset-6210df.s3-us-west-2.amazonaws.com/1/a.png',
+  ]) assert.equal(isAllowedImageUrl(url), true, '应放行：' + url)
+})
+
 // ─────────────────────────────────────────────────────────────────────────────
 // downloadImages
 // ─────────────────────────────────────────────────────────────────────────────

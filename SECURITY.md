@@ -9,8 +9,8 @@
 
 **不要开公开 issue。** 用下面任一私密渠道：
 
-1. GitHub 私密漏洞报告：仓库页 **Security → Report a vulnerability**（推荐，自动带上上下文）；
-2. 或发邮件到仓库维护者邮箱（见 `package.json` 的 `author` 字段）。
+1. GitHub 私密漏洞报告：仓库页 **Security → Report a vulnerability**（推荐，自动带上上下文；本仓库已开启）；
+2. 或发邮件到 npm 包页面 Maintainers 列出的维护者邮箱（`npm view dsh-session-superagent maintainers`；当前 `mycf711 <1451895195@qq.com>`）。
 
 请在报告里写清：
 
