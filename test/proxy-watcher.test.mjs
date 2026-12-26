@@ -159,6 +159,30 @@ test('watch_start 添加前体检走 gitlab:http 的 scheme（不是默认 https
   }
 })
 
+test('校验失败不改 secrets/proxy（watch_start 与面板 400 都不能留下错配/孤儿密码）', async () => {
+  const start = tool('watch_start')
+  const id = 'o/proxyfail#session-proxy'
+  await start.execute({ repo: 'o/proxyfail', proxy: { mode: 'http', host: '127.0.0.1', port: 8080, password: 'oldpw' } })
+  // 同一次调用里既有 proxy:none 又有非法 activeHours：后者拒绝，旧密码不能被清掉
+  const bad = await start.execute({ repo: 'o/proxyfail', proxy: { mode: 'none' }, activeHours: '9-23' })
+  assert.match(String(bad), /activeHours/)
+  assert.equal(readSecrets().proxyPasswords[id], 'oldpw')
+  assert.equal(readState().watchers[id].proxy.mode, 'http')
+
+  // 新建守：proxy 带新密码、但 executionMode 非法 → 拒绝后不能留下孤儿密码
+  await start.execute({ repo: 'o/proxyfail2', proxy: { mode: 'http', host: '127.0.0.1', port: 8080, password: 'pw-B' }, executionMode: 'bogus' })
+  assert.equal(readSecrets().proxyPasswords?.['o/proxyfail2#session-proxy'], undefined)
+
+  // 面板：非法 workdir 的 400 不能把新密码写进 secrets
+  const res = await call('POST', '/session-superagent/watch', {
+    repo: 'o/proxyfail', sessionId: 'session-proxy', intervalSec: 60,
+    proxy: { mode: 'http', host: '127.0.0.1', port: 8080, password: 'newpw' }, workdir: 'relative/not-allowed',
+  })
+  assert.equal(res.statusCode, 400)
+  assert.equal(readSecrets().proxyPasswords[id], 'oldpw')
+  await tool('watch_stop').execute({ repo: 'o/proxyfail', delete: true })
+})
+
 test('GitLab http→https 切换能落盘（scheme 键可被显式清除）', async () => {
   const start = tool('watch_start')
   const stop = tool('watch_stop')

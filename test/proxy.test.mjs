@@ -278,7 +278,7 @@ test('https 目标经 http 代理：CONNECT 隧道 + TLS 到目标', async (t) =
   try {
     dir = tempDir('superagent-proxy-tls-')
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
-      '-subj', '/CN=localhost', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
+      '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
       { stdio: 'ignore' })
   } catch {
     t.skip('本机没有 openssl，跳过 TLS 隧道用例')
@@ -333,7 +333,7 @@ test('socks5 代理 → https 目标：SOCKS5 隧道 + TLS 到目标', async (t)
   try {
     dir = tempDir('superagent-proxy-socks-tls-')
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
-      '-subj', '/CN=localhost', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
+      '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
       { stdio: 'ignore' })
   } catch {
     t.skip('本机没有 openssl，跳过 SOCKS5→HTTPS 用例')
@@ -358,6 +358,62 @@ test('socks5 代理 → https 目标：SOCKS5 隧道 + TLS 到目标', async (t)
   } finally {
     await socks.close()
     await close(httpsTarget)
+  }
+})
+
+test('https 目标为 IP：按目标 IP 校验证书（IP SAN 通过，localhost 证书拒绝）', async (t) => {
+  let dir
+  try {
+    dir = tempDir('superagent-proxy-ip-tls-')
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+      '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
+      '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' })
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+      '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
+      '-keyout', join(dir, 'key2.pem'), '-out', join(dir, 'cert2.pem')], { stdio: 'ignore' })
+  } catch {
+    t.skip('本机没有 openssl（或不支持 -addext），跳过 IP 证书用例')
+    return
+  }
+  const key = readFileSync(join(dir, 'key.pem'))
+  const cert = readFileSync(join(dir, 'cert.pem'))
+  const key2 = readFileSync(join(dir, 'key2.pem'))
+  const cert2 = readFileSync(join(dir, 'cert2.pem'))
+  const { createServer } = await import('node:https')
+  const goodServer = createServer({ key, cert }, (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true })) })
+  const badServer = createServer({ key: key2, cert: cert2 }, (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true })) })
+  const goodPort = await listen(goodServer)
+  const badPort = await listen(badServer)
+  const proxy = http.createServer()
+  proxy.on('connect', (req, clientSocket, head) => {
+    const [host, port] = req.url.split(':')
+    const upstream = net.connect(Number(port), host, () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      if (head && head.length) upstream.write(head)
+      upstream.pipe(clientSocket)
+      clientSocket.pipe(upstream)
+    })
+    upstream.on('error', () => clientSocket.end())
+    clientSocket.on('error', () => {})
+  })
+  const proxyPort = await listen(proxy)
+  try {
+    const proxyConfig = normalizeProxyConfig({ mode: 'http', host: '127.0.0.1', port: proxyPort }).proxy
+    const good = await createProxiedFetch(proxyConfig, '', { ca: cert })('https://127.0.0.1:' + goodPort + '/ip', { signal: AbortSignal.timeout(5000) })
+    assert.equal(good.ok, true, '带 IP:127.0.0.1 SAN 的证书应通过校验')
+    await assert.rejects(
+      () => createProxiedFetch(proxyConfig, '', { ca: cert2 })('https://127.0.0.1:' + badPort + '/ip', { signal: AbortSignal.timeout(5000) }),
+      (error) => {
+        const message = String(error && error.message)
+        assert.ok(/127\.0\.0\.1|IP:/.test(message), '应按目标 IP 校验证书：' + message)
+        assert.equal(message.includes('Host: localhost'), false, '错误里的校验证书主机不能是 localhost：' + message)
+        return true
+      },
+    )
+  } finally {
+    await close(proxy)
+    await close(goodServer)
+    await close(badServer)
   }
 })
 

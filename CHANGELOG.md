@@ -14,11 +14,12 @@
 - 面板：新建/行内编辑增加代理模式、主机、端口、用户名、密码、清密码；PR 原样保留。
 - **维护者补修（PR #229 复核）**：
   - 面板 `/watch` 的 `action:delete` 也调用 `clearProxyPassword`（原只有工具 delete 清；密码残留会被同 id 重建静默复用）；
-  - 工具 `watch_start` / `watch_pr_start` 新增 `proxy` 参数（原只能从面板配）；非法 proxy 当场拒绝不建守；密码写盘成功后再落 secrets（watch_start 为 precheck 认证提前写）；
-  - `watch_start` 的添加前体检改传 `{scheme, fetchImpl: entryFetch(entry), entry}`：`gitlab:http` 不再打到默认 https，带认证代理也不会在 precheck 里 407；
+  - 工具 `watch_start` / `watch_pr_start` 新增 `proxy` 参数（原只能从面板配）；非法 proxy 当场拒绝不建守；密码只在写盘成功后落 secrets（precheck 用本次新密码的 override，不提前写盘）；
+  - `watch_start` 的添加前体检改传 `{scheme, fetchImpl: entryFetch(entry, {proxyPassword}), entry}`：`gitlab:http` 不再打到默认 https，带认证代理也不会在 precheck 里 407；
   - `mergeWatermark` 支持 `proxy/scheme/host` 的显式 null 清除：`{mode:'none'}` 真清代理、GitLab http→https 切回、GitLab→GitHub 清 host，不再被磁盘旧值静默补回；
-  - 契约快照 `test/fixtures/contract.json` 补 `proxy` 参数。
-- 测试：新增 `test/proxy-watcher.test.mjs` 6 条（工具 proxy/留空保留/mode:none 清除/非法拒绝、面板删守清密码、precheck http scheme、GitLab http↔https 切换）；`test/proxy.test.mjs` 补 SOCKS5→HTTPS；全量 **1734/1734**；`preflight --fast --no-maintenance` 41 项全过；`ui-audit` 11/11；`audit-docs-all` 16 工具/16 路由。
+  - 契约快照 `test/fixtures/contract.json` 补 `proxy` 参数；
+  - **盲审 A 组复核（High）**：① TLS 证书身份按目标主机校验（IP 字面量 HTTPS 目标/HTTPS 代理不再默认校验 `localhost`；带 IP SAN 的证书可通过，localhost 证书被拒）；② 代理密码只在全部校验通过且 `writeState` 成功后才写/清 secrets（工具与面板都不再出现 400/写盘失败后「旧代理+新密码」错配或孤儿密码）；③ 面板写盘失败返回 500 且不报 `deleted:true`，删除与 `watch_stop/watch_pr_stop` 的密码清理都改成写盘成功后执行。
+- 测试：新增 `test/proxy-watcher.test.mjs` 7 条（工具 proxy/留空保留/mode:none 清除/非法拒绝、面板删守清密码、precheck http scheme、校验失败不改 secrets、GitLab http↔https 切换）；`test/proxy.test.mjs` 补 SOCKS5→HTTPS、IP 证书身份校验 2 条；全量 **1736/1736**；`preflight --fast --no-maintenance` 41 项全过；`ui-audit` 11/11；`audit-docs-all` 16 工具/16 路由。
 - 未验：真实自建 GitLab + 真实 SOCKS5/HTTPS 代理的端到端轮询（本机以 127.0.0.1 假代理/假 GitLab 测）；客户端代理表单未做真实浏览器交互（沿用原 PR 的双主题预览/静态检查）；PR #229 原描述中的 `http 自建 GitLab` 只验证到请求层。
 
 ## [2.0.135] - 2026-12-26
