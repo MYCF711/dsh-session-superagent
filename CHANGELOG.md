@@ -3,6 +3,22 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.133] - 2026-12-26
+
+### Security：图片域名白名单正则 ReDoS（CWE-1333）
+
+- 外部安全报告（F1Security Team HLML，@HLMLSAMDO）：`lib/images.js` 的 `isAllowedImageUrl()` 用
+  `github-production-user-asset-[a-z0-9-]+\.s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com` 校验图片主机名。
+  `-` 既能开启重复又属于 `[a-z0-9-]`，一串 `--` 有指数级切分方式；被别人写的 issue/评论正文可控，
+  且在会话被唤醒前同步执行，可卡住整个 DSH 宿主进程（2.0.3 起引入图片下载后受影响）。
+- 修复：把 `s3` 后的 `-suffix` 改为只读一次，余下只认点分标签：
+  `^github-production-user-asset-[a-z0-9-]+\.s3(?:-[a-z0-9-]+)?(?:\.[a-z0-9-]+)*\.amazonaws\.com$`。
+  允许/拒绝的 host 集合不变（含 `s3.<region>.amazonaws.com` 与 `s3-<region>.amazonaws.com`）。
+- 回归：`test/images.test.mjs` 新增恶意 28 组 `--` 主机名用例（旧实现实测 48 秒，修复后 <1ms）并保留
+  `isAllowedImageUrl` 原有 47 项用例；注入验证（临时换回旧正则）→ 用例红（48391ms），还原 → 绿。
+- 影响版本：2.0.3–2.0.132；2.0.2 及以前无 `lib/images.js`，不受影响。已请求 CVE；修复版为 **2.0.133**。
+- 验证：`node --test test/images.test.mjs` 47/47；全量 1716/1716；`preflight --fast` 42 项全过。
+
 ## [2.0.132] - 2026-12-26
 
 ### Fixed：`dsh-zhuli check` 在 DSH 0.3+ 上被 401 拦掉（采纳 PR #236，@ki11a-Conton）
