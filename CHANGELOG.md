@@ -3,6 +3,17 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.134] - 2026-12-26
+
+### Docs：2.0.133 安全发布文案校正（无功能/行为改动）
+
+- `SECURITY.md` 备用邮箱渠道原写「见 package.json author 字段」，但 `"author": "MYCF711"` 没有邮箱；
+  改为「npm 包页面 Maintainers 列出的维护者邮箱（当前 `mycf711 <1451895195@qq.com>`）」，GitHub 私密漏洞报告已开启。
+- 补安全公告链接与 CVE 状态：`GHSA-cpmv-vpcq-3jcv` 已发布（CWE-1333），CVE 请求已提交（202 Accepted，编号待分配）。
+- 修正 2.0.133 记录的两处不精确：新增的是 1 条 ReDoS 用例（内含 28 组 `--` 主机名），`test/images.test.mjs` 由 46 条变 47 条；
+  旧正则耗时写成本机直接计时 n=28 约 10–16 秒（随负载波动；注入验证中该用例 48–77 秒才失败），不写单一固定值。
+- 明确 preflight 口径：发布前 `--fast --no-maintenance` 41 项；打 tag 后 `--fast` 含维护一致性 42 项。
+
 ## [2.0.133] - 2026-12-26
 
 ### Security：图片域名白名单正则 ReDoS（CWE-1333）
@@ -14,10 +25,14 @@
 - 修复：把 `s3` 后的 `-suffix` 改为只读一次，余下只认点分标签：
   `^github-production-user-asset-[a-z0-9-]+\.s3(?:-[a-z0-9-]+)?(?:\.[a-z0-9-]+)*\.amazonaws\.com$`。
   允许/拒绝的 host 集合不变（含 `s3.<region>.amazonaws.com` 与 `s3-<region>.amazonaws.com`）。
-- 回归：`test/images.test.mjs` 新增恶意 28 组 `--` 主机名用例（旧实现实测 48 秒，修复后 <1ms）并保留
-  `isAllowedImageUrl` 原有 47 项用例；注入验证（临时换回旧正则）→ 用例红（48391ms），还原 → 绿。
-- 影响版本：2.0.3–2.0.132；2.0.2 及以前无 `lib/images.js`，不受影响。已请求 CVE；修复版为 **2.0.133**。
-- 验证：`node --test test/images.test.mjs` 47/47；全量 1716/1716；`preflight --fast` 42 项全过。
+- 回归：`test/images.test.mjs` 新增 1 条 ReDoS 用例（内含 28 组 `--` 主机名与 3 个允许 host；该文件由 46 条变 47 条）。
+  旧正则直接计时 n=28 约 10–16 秒（本机、随负载波动；注入验证中该用例 48–77 秒才失败），修复后该用例 <1ms；
+  注入验证（临时换回旧正则）→ 红，还原 → 绿。
+- 影响版本：2.0.3–2.0.132；2.0.2 及以前无 `lib/images.js`，不受影响。修复版为 **2.0.133**；
+  GitHub 安全公告 [GHSA-cpmv-vpcq-3jcv](https://github.com/MYCF711/dsh-session-superagent/security/advisories/GHSA-cpmv-vpcq-3jcv)
+  已发布（CWE-1333）；已向 GitHub 提交 CVE 请求（202 Accepted，编号尚未分配）。
+- 验证：`node --test test/images.test.mjs` 47/47；全量 1716/1716；发布前 `--fast --no-maintenance` 41 项全过，
+  打 tag 后 `--fast`（含维护一致性）42 项全过。
 
 ## [2.0.132] - 2026-12-26
 

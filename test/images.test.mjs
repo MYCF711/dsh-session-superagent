@@ -192,7 +192,7 @@ test('isAllowedImageUrl：非 GitHub 域 / http / 伪装域一律拒绝（防 SS
 })
 
 test('isAllowedImageUrl：恶意连字符主机名必须线性拒绝（ReDoS，2026-12-26 外部报告）', () => {
-  // 原正则的 `(?:[.-][a-z0-9-]+)*` 对 ``--`` 串有指数级切分；28 个 `--` 在旧实现上约 3 秒。
+  // 原正则的 `(?:[.-][a-z0-9-]+)*` 对 ``--`` 串有指数级切分；28 个 `--` 在本机旧实现上约 10–16 秒（随负载波动）。
   const attack = 'https://github-production-user-asset-a.s3' + '--'.repeat(28) + '!/a.png'
   const start = performance.now()
   assert.equal(isAllowedImageUrl(attack), false)
