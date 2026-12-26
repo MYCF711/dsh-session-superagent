@@ -3,6 +3,24 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 
+## [2.0.136] - 2026-12-26
+
+### Added：每条守可单独配置出口代理（HTTP / HTTPS / SOCKS5），支持 http 自建 GitLab（采纳 PR #229，@yakumioto）
+
+- 原 PR #229 基于 2.0.127/2.0.128；本版在当前 2.0.135 上重放并补修复核缺陷，原提交 `8036f54` / `3825726` 保留。
+- 每守 `entry.proxy = { mode: 'http'|'https'|'socks5', host, port, username? }`；密码存 `secrets.proxyPasswords[watcherId]`，不进 `/state`、不回显；留空保留、`clearPassword` 清除、删守清除。
+- `lib/proxy.js` 零依赖：http 目标经 http(s) 代理直发（Proxy-Authorization）；https 目标 CONNECT + TLS；https 代理先 TLS 再 CONNECT；SOCKS5 RFC 1928/1929 用户名密码（域名交代理，socks5h）。
+- 该守的 GitHub `gh`、GitLab/Gitee REST、图片下载走 `entryFetch`/`ghEnv`；GitLab 支持 `gitlab:http://host/group/proj` 与 `http://host/...`（scheme http/https）。
+- 面板：新建/行内编辑增加代理模式、主机、端口、用户名、密码、清密码；PR 原样保留。
+- **维护者补修（PR #229 复核）**：
+  - 面板 `/watch` 的 `action:delete` 也调用 `clearProxyPassword`（原只有工具 delete 清；密码残留会被同 id 重建静默复用）；
+  - 工具 `watch_start` / `watch_pr_start` 新增 `proxy` 参数（原只能从面板配）；非法 proxy 当场拒绝不建守；密码写盘成功后再落 secrets（watch_start 为 precheck 认证提前写）；
+  - `watch_start` 的添加前体检改传 `{scheme, fetchImpl: entryFetch(entry), entry}`：`gitlab:http` 不再打到默认 https，带认证代理也不会在 precheck 里 407；
+  - `mergeWatermark` 支持 `proxy/scheme/host` 的显式 null 清除：`{mode:'none'}` 真清代理、GitLab http→https 切回、GitLab→GitHub 清 host，不再被磁盘旧值静默补回；
+  - 契约快照 `test/fixtures/contract.json` 补 `proxy` 参数。
+- 测试：新增 `test/proxy-watcher.test.mjs` 6 条（工具 proxy/留空保留/mode:none 清除/非法拒绝、面板删守清密码、precheck http scheme、GitLab http↔https 切换）；`test/proxy.test.mjs` 补 SOCKS5→HTTPS；全量 **1734/1734**；`preflight --fast --no-maintenance` 41 项全过；`ui-audit` 11/11；`audit-docs-all` 16 工具/16 路由。
+- 未验：真实自建 GitLab + 真实 SOCKS5/HTTPS 代理的端到端轮询（本机以 127.0.0.1 假代理/假 GitLab 测）；客户端代理表单未做真实浏览器交互（沿用原 PR 的双主题预览/静态检查）；PR #229 原描述中的 `http 自建 GitLab` 只验证到请求层。
+
 ## [2.0.135] - 2026-12-26
 
 ### Fixed：MAINTENANCE 版本行误写旧版本号（2.0.134 的 CI 维护一致性 FAIL）

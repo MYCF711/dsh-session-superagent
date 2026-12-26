@@ -328,6 +328,39 @@ test('https 目标经 http 代理：CONNECT 隧道 + TLS 到目标', async (t) =
   }
 })
 
+test('socks5 代理 → https 目标：SOCKS5 隧道 + TLS 到目标', async (t) => {
+  let dir
+  try {
+    dir = tempDir('superagent-proxy-socks-tls-')
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+      '-subj', '/CN=localhost', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
+      { stdio: 'ignore' })
+  } catch {
+    t.skip('本机没有 openssl，跳过 SOCKS5→HTTPS 用例')
+    return
+  }
+  const key = readFileSync(join(dir, 'key.pem'))
+  const cert = readFileSync(join(dir, 'cert.pem'))
+  const httpsTarget = (await import('node:https')).createServer({ key, cert }, (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ path: req.url, enc: 'tls' }))
+  })
+  const httpsPort = await listen(httpsTarget)
+  const socks = await startSocks5()
+  try {
+    const proxyConfig = normalizeProxyConfig({ mode: 'socks5', host: '127.0.0.1', port: socks.port }).proxy
+    const doFetch = createProxiedFetch(proxyConfig, '', { ca: cert })
+    const res = await doFetch('https://127.0.0.1:' + httpsPort + '/socks-secure')
+    assert.equal(res.ok, true)
+    const body = await res.json()
+    assert.equal(body.enc, 'tls')
+    assert.equal(body.path, '/socks-secure')
+  } finally {
+    await socks.close()
+    await close(httpsTarget)
+  }
+})
+
 test('无代理时 createProxiedFetch 退回全局 fetch；非 http(s) 目标明确拒绝', async () => {
   const fallback = createProxiedFetch(null, '')
   assert.equal(typeof fallback, 'function')
