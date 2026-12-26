@@ -108,6 +108,7 @@
         "intervalSec",
         "maxWakesPerHour",
         "observe",
+        "proxy",
         "repo",
         "sessionMaxWakes",
         "targetSessionId"
@@ -156,6 +157,7 @@
         "onlyAssigned",
         "onlyNewComments",
         "priority",
+        "proxy",
         "repo",
         "resume",
         "sessionMaxWakes",
