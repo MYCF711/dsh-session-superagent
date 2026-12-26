@@ -10,7 +10,7 @@
 | 仓库 | **主仓 `MYCF711/dsh-session-superagent`**（`remote=upstream`）—— 所有 tag / Release / npm 都从这里出 |
 | 实验仓 | `MYCF711/dsh-session-superagent-refactor`（`remote=origin`）—— 模块化房间重构的**历史快照**，停在 `95b5a72`，早已不跟随主线。**不要从这里取版本**。 |
 | npm 包名 | `dsh-session-superagent` |
-| 当前版本 | `2.0.131`（适配 DSH 0.4 线：engines 与 watch_doctor 版本判定） |
+| 当前版本 | `2.0.132`（check CLI 支持 DSH 0.3+ 鉴权探测：--token / --cookie） |
 | 上游基线 | 上游 `MYCF711/dsh-session-superagent` 的 `0.11.0` 是**分叉起点**，不是当前能力上限 |
 | 形态 | DSH 插件：16 个工具 + 16 条路由 + 客户端面板与状态栏圆环 |
 | 目标宿主 | DeepSeek Harness `>=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-0 <0.4.0-0 \|\| >=0.4.0-alpha.1 <0.5.0-0`；Node ≥ 22.19；需已登录 `gh` CLI |
